@@ -1,11 +1,14 @@
+import fcntl
 import json
 import os
 import re
 import sys
+import tempfile
 import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 
 
 @dataclass(frozen=True)
@@ -104,6 +107,25 @@ RULES = (
     rule("〜の段（処理の工程）", r"の段(?=[でがをにはのもへ、。]|$)"),
     rule("片方", r"片方"),
 )
+PATTERNS_BY_LABEL = {entry.label: entry.pattern for entry in RULES}
+MEASUREMENT_PREFIXES = (
+    "計測の",
+    "時間の",
+    "通貨の",
+    "長さの",
+    "重さの",
+    "サイズの",
+    "数値の",
+    "値の",
+    "速度の",
+    "容量の",
+)
+MEASUREMENT_UNIT = re.compile(
+    r"[はがをにで]?\s*[（(]?(?:[a-zA-Z%µ]|ミリ秒|秒|分|時間|日|件|円|バイト|回|ピクセル)"
+)
+JAPANESE_QUOTES = re.compile("[「」『』]")
+QUOTE_OPENERS = {"」": "「", "』": "『"}
+MAX_QUOTE_LENGTH = 8
 
 HTML_MARKUP = re.compile(
     r"<!--.*?(?:-->|\Z)"
@@ -140,7 +162,10 @@ MESSAGE_HEADER = (
     "禁止語が含まれています（~/.claude/rules/ja-banned-words.md）。"
     "表に従って書き直してください。"
 )
-STOP_INSTRUCTION = "直前の返答のうち、該当する文だけを言い換えて示し直してください。"
+PROMPT_HEADER = "日本語で書くときは次の語を使わない（言い換えは ~/.claude/rules/ja-banned-words.md の表）: "
+PREVIOUS_HITS_HEADER = (
+    "前回の返答で次の語を使った。前の返答は言い直さず、今回から使わない: "
+)
 
 
 def opens_element(markup: re.Match[str]) -> bool:
@@ -197,6 +222,24 @@ def mask_markup(text: str) -> str:
     return "".join((*chunks, text[offset:]))
 
 
+def mask_short_quotes(line: str) -> str:
+    open_quotes: dict[str, list[int]] = {"「": [], "『": []}
+    masked: list[str] | None = None
+    for match in JAPANESE_QUOTES.finditer(line):
+        quote = match[0]
+        opener = QUOTE_OPENERS.get(quote)
+        if opener is None:
+            open_quotes[quote].append(match.end())
+        elif openings := open_quotes[opener]:
+            start = openings.pop()
+            end = match.start()
+            if end - start <= MAX_QUOTE_LENGTH:
+                if masked is None:
+                    masked = list(line)
+                masked[start:end] = "\0" * (end - start)
+    return "".join(masked) if masked is not None else line
+
+
 def follows_compound_prefix(line: str, start: int) -> bool:
     index = start - 1
     if index >= 0 and line[index] == " ":
@@ -226,12 +269,17 @@ def is_excluded(rule_entry: Rule, line: str, start: int, end: int) -> bool:
         for word in rule_entry.excludes
     ) or (
         rule_entry.label == STANDALONE_UNIT_LABEL
-        and follows_compound_prefix(line, start)
+        and (
+            follows_compound_prefix(line, start)
+            or line.endswith(MEASUREMENT_PREFIXES, 0, start)
+            or MEASUREMENT_UNIT.match(line, end) is not None
+        )
     )
 
 
 def line_hits(line: str, visible: str, number: int) -> list[Hit]:
     hits: list[tuple[int, Hit]] = []
+    visible = mask_short_quotes(visible)
     for segment in VISIBLE_TEXT.finditer(visible):
         for rule_entry in RULES:
             for match in rule_entry.pattern.finditer(visible, *segment.span()):
@@ -443,7 +491,7 @@ def collect_hits(mode: str, payload: dict[str, object]) -> list[Hit]:
     return [hit for text in texts for hit in find_hits(text)]
 
 
-def format_reason(hits: list[Hit], stop: bool) -> str:
+def format_reason(hits: list[Hit]) -> str:
     suggestions = load_suggestions()
     lines = [MESSAGE_HEADER]
     for hit in hits:
@@ -451,9 +499,126 @@ def format_reason(hits: list[Hit], stop: bool) -> str:
         if suggestion := suggestions.get(hit.label):
             detail += f" → {suggestion}"
         lines.append(detail)
-    if stop:
-        lines.append(STOP_INSTRUCTION)
     return "\n".join(lines)
+
+
+def session_record_path(sid: str) -> Path:
+    override = os.environ.get("JA_BANNED_WORDS_STATE_DIR")
+    directory = (
+        Path(override) if override else Path(tempfile.gettempdir()) / "ja-banned-words"
+    )
+    filename = re.sub(r"[^A-Za-z0-9_-]", "_", sid)
+    return directory / f"{filename}.json"
+
+
+def valid_hit_record(record: object) -> bool:
+    return isinstance(record, dict) and all(
+        isinstance(label, str)
+        and label in PATTERNS_BY_LABEL
+        and PATTERNS_BY_LABEL[label].fullmatch(word) is not None
+        for word, label in record.items()
+    )
+
+
+def read_session_records(path: Path) -> dict[str, dict[str, str]]:
+    try:
+        if not path.is_file() or path.is_symlink():
+            return {}
+        records = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RuntimeError):
+        return {}
+    if not isinstance(records, dict) or not all(
+        valid_hit_record(record) for record in records.values()
+    ):
+        return {}
+    return records
+
+
+def write_session_records(path: Path, records: dict[str, dict[str, str]]) -> None:
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, delete=False
+    ) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(records, stream)
+            stream.flush()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def consume_session_hits(
+    path: Path, records: dict[str, dict[str, str]], sid: str
+) -> dict[str, str]:
+    if records and sid not in records:
+        return {}
+    remaining = {key: record for key, record in records.items() if key != sid}
+    if remaining:
+        write_session_records(path, remaining)
+    else:
+        path.unlink(missing_ok=True)
+    return records.get(sid, {})
+
+
+def session_hits(
+    payload: dict[str, object], hits: list[Hit] | None = None
+) -> dict[str, str]:
+    sid = payload.get("session_id")
+    if not isinstance(sid, str) or not sid:
+        return {}
+    try:
+        path = session_record_path(sid)
+        if hits is not None:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            # Serialize merges and consumption across hook processes.
+            fcntl.flock(directory, fcntl.LOCK_EX)
+            records = read_session_records(path)
+            if hits is None:
+                return consume_session_hits(path, records, sid)
+            record = records.get(sid, {})
+            new_hits = {
+                hit.matched: hit.label for hit in hits if hit.matched not in record
+            }
+            write_session_records(path, {**records, sid: record | new_hits})
+        finally:
+            os.close(directory)
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return {}
+
+
+def reminder_words() -> str:
+    words = (
+        part.strip().removeprefix("〜")
+        for entry in RULES
+        for part in re.sub(r"（[^）]*）", "", entry.label).split("、")
+    )
+    return "、".join(dict.fromkeys(words))
+
+
+def prompt_output(payload: dict[str, object]) -> dict[str, dict[str, str]]:
+    context = PROMPT_HEADER + reminder_words()
+    if record := session_hits(payload):
+        suggestions = load_suggestions()
+        details = (
+            f"`{word}` → {suggestion}"
+            if (suggestion := suggestions.get(label))
+            else f"`{word}`"
+            for word, label in record.items()
+        )
+        context += "\n" + PREVIOUS_HITS_HEADER + " / ".join(details)
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": context,
+        }
+    }
+
+
+def reject_invalid_constant(value: str) -> NoReturn:
+    raise ValueError(value)
 
 
 def main() -> int:
@@ -461,10 +626,18 @@ def main() -> int:
         return 0
     mode = sys.argv[1]
     try:
-        payload = json.load(sys.stdin)
-        if not isinstance(payload, dict) or not (hits := collect_hits(mode, payload)):
+        payload = json.load(sys.stdin, parse_constant=reject_invalid_constant)
+        if not isinstance(payload, dict):
             return 0
-        reason = format_reason(hits, stop=mode == "stop")
+        if mode == "prompt":
+            print(json.dumps(prompt_output(payload)))
+            return 0
+        if not (hits := collect_hits(mode, payload)):
+            return 0
+        if mode == "stop":
+            session_hits(payload, hits)
+            return 0
+        reason = format_reason(hits)
         if mode == "pre-tool":
             output = {
                 "hookSpecificOutput": {

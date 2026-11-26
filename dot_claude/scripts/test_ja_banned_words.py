@@ -1,36 +1,28 @@
-import importlib.util
 import json
 import os
 import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from types import ModuleType
 
 import pytest
 
 CLAUDE_DIR = Path(__file__).resolve().parents[1]
 HOOK_PATH = CLAUDE_DIR / "hooks" / "ja-banned-words.py"
-RULE_PATH = CLAUDE_DIR / "rules" / "ja-banned-words.md"
 SLACK_SEND = "mcp__plugin_slack_slack__slack_send_message"
 MESSAGE_HEADER = (
     "禁止語が含まれています（~/.claude/rules/ja-banned-words.md）。"
     "表に従って書き直してください。"
 )
-STOP_INSTRUCTION = "直前の返答のうち、該当する文だけを言い換えて示し直してください。"
+PROMPT_HEADER = "日本語で書くときは次の語を使わない（言い換えは ~/.claude/rules/ja-banned-words.md の表）: "
+PREVIOUS_HITS_HEADER = (
+    "前回の返答で次の語を使った。前の返答は言い直さず、今回から使わない: "
+)
 
 
-@pytest.fixture(scope="module")
-def hook() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("ja_banned_words", HOOK_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def run_hook(mode: str, stdin: str, rule_path: Path) -> str:
+def run_hook(
+    mode: str, stdin: str, rule_path: Path, state_dir: Path | None = None
+) -> str:
     result = subprocess.run(
         [sys.executable, str(HOOK_PATH), mode],
         input=stdin,
@@ -38,7 +30,11 @@ def run_hook(mode: str, stdin: str, rule_path: Path) -> str:
         check=False,
         text=True,
         encoding="utf-8",
-        env={**os.environ, "JA_BANNED_WORDS_RULE": str(rule_path)},
+        env={
+            **os.environ,
+            "JA_BANNED_WORDS_RULE": str(rule_path),
+            "JA_BANNED_WORDS_STATE_DIR": str(state_dir or rule_path.parent / "state"),
+        },
         timeout=5,
     )
     assert result.returncode == 0, result.stderr
@@ -46,9 +42,27 @@ def run_hook(mode: str, stdin: str, rule_path: Path) -> str:
     return result.stdout
 
 
-def send_payload(mode: str, payload: dict, rule_path: Path) -> dict | None:
-    stdout = run_hook(mode, json.dumps(payload), rule_path)
-    return json.loads(stdout) if stdout else None
+def send_payload(
+    mode: str,
+    payload: dict[str, object],
+    rule_path: Path,
+    state_dir: Path | None = None,
+) -> dict | None:
+    stdout = run_hook(mode, json.dumps(payload), rule_path, state_dir)
+    if not stdout:
+        return None
+    output = json.loads(stdout)
+    assert isinstance(output, dict)
+    return output
+
+
+def prompt_lines(output: dict | None) -> list[str]:
+    assert output is not None
+    context = output["hookSpecificOutput"]
+    assert context["hookEventName"] == "UserPromptSubmit"
+    lines = context["additionalContext"].split("\n")
+    assert lines[0].startswith(PROMPT_HEADER)
+    return lines
 
 
 def tool_payload(name: str, **tool_input: object) -> dict:
@@ -81,296 +95,80 @@ def write_transcript(path: Path, *records: dict) -> dict:
     path.write_text(
         "\n".join(json.dumps(record) for record in records) + "\n", encoding="utf-8"
     )
-    return {"transcript_path": str(path), "stop_hook_active": False}
-
-
-@pytest.mark.parametrize(
-    ("label", "sentence"),
-    [
-        ("確かめる、確かめ", "動作を確かめる。"),
-        ("版", "新しい版を出す。"),
-        ("写し、写す", "設定の写しを作る。"),
-        ("白リスト、黒リスト", "黒リストに入れる。"),
-        ("登録簿、台帳", "登録簿に記録する。"),
-        ("入口、入り口", "API の入り口を追加する。"),
-        ("受け口", "受け口を作る。"),
-        ("関所", "CI に関所を設ける。"),
-        ("網、安全網", "安全網を用意する。"),
-        ("床", "スコアの床を決める。"),
-        ("孤児", "孤児のファイルを削除する。"),
-        ("辞書（対応表や dict の意味）", "辞書を参照する。"),
-        ("生きた（経路、画面など）", "生きた経路を確認する。"),
-        ("手番", "ユーザーの手番を待つ。"),
-        ("単位（単独の名詞として）", "判定の単位を変える。"),
-        ("連鎖", "失敗が連鎖する。"),
-        ("落ちる、落ち", "テストが落ちる。"),
-        ("当てる（変更や修正を）", "修正を当てる。"),
-        ("載せる", "結果を載せる。"),
-        ("印、目印、札", "目印を付ける。"),
-        ("見張り、見張る", "プロセスを見張る。"),
-        ("収集器、判定器、検査器", "検出器を実行する。"),
-        ("継ぎ目", "処理の継ぎ目を確認する。"),
-        ("雛形", "ひな型を使う。"),
-        ("走らせる", "テストを走らせる。"),
-        ("拾う", "変更を拾った。"),
-        ("効く", "キャッシュが効く。"),
-        ("効く", "設定が効いていない。"),
-        ("試し打ち", "試し打ちをする。"),
-        ("一手、次の一手、打ち手", "次の一手を考える。"),
-        ("合図", "終了の合図を送る。"),
-        ("残骸", "設定の残骸がある。"),
-        ("控え（コピーの意味）", "設定の控えを残す。"),
-        ("〜の段（処理の工程）", "lint の段で失敗する。"),
-        ("片方", "片方を選ぶ。"),
-    ],
-)
-def test_reports_the_label_for_each_banned_word(
-    hook: ModuleType, label: str, sentence: str
-) -> None:
-    # Arrange
-    text = sentence
-
-    # Act
-    hits = hook.find_hits(text)
-
-    # Assert
-    assert [hit.label for hit in hits] == [label]
-
-
-@pytest.mark.parametrize(
-    "word",
-    [
-        "出版",
-        "版権",
-        "版画",
-        "版元",
-        "図版",
-        "版下",
-        "網羅",
-        "網膜",
-        "網戸",
-        "臨床",
-        "起床",
-        "病床",
-        "温床",
-        "床屋",
-        "落ち着く",
-        "落ち込む",
-        "落ち度",
-        "落ち合う",
-        "抜け落ちる",
-        "腑に落ちる",
-        "割り当てる",
-        "割当てる",
-        "手当てする",
-        "目当て",
-        "引き当てる",
-        "探り当てる",
-        "言い当てる",
-        "押し当てる",
-        "矢印",
-        "印刷",
-        "印象",
-        "調印",
-        "刻印",
-        "封印",
-        "押印",
-        "認印",
-        "実印",
-        "印鑑",
-        "消印",
-        "印字",
-        "名札",
-        "入札",
-        "改札",
-        "円札",
-        "お札",
-        "一手間",
-        "一手に",
-        "控えめ",
-        "有効かどうか",
-        "無効化する",
-        "失効した",
-        "発効する",
-        "奏効した",
-        "時効",
-        "効果",
-        "効率",
-        "処理の段階",
-        "ステップ単位で",
-        "ファイル 単位で",
-        "処理単位で",
-        "𠮷単位で",
-        "A単位で",
-        "2 単位で",
-        "ー単位で",
-        "ﾌｧｲﾙ単位で",
-    ],
-)
-def test_ignores_each_exclusion_and_compound_use(hook: ModuleType, word: str) -> None:
-    # Arrange
-    text = f"「{word}」"
-
-    # Act
-    hits = hook.find_hits(text)
-
-    # Assert
-    assert hits == []
+    return {
+        "session_id": "session-1",
+        "transcript_path": str(path),
+        "stop_hook_active": False,
+    }
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        "Use `版`.",
-        "Use ``a ` 版``.",
-        "Use ``a\n版``.",
-        "```markdown\n版\n```",
-        "~~~~md\n~~~\n版\n~~~~",
-        "   > 版",
-        "Docs: https://example.com/版",
-        "参照先はhttps://example.com/版",
-        "Docs: https://example.com/path(版)",
-        "Docs: https://example.com/?tags[]=版",
-        "[Docs](https://example.com/版)",
-        "<https://example.com/版>",
+        "単位は ms です",
+        "単位は（秒）",
+        "時間の単位",
+        "計測の単位を揃える",
+        "単位が px",
+        "単位に µm を使う",
+        "単位は (%)",
+        "単位はピクセルです",
     ],
 )
-def test_ignores_markdown_code_quotes_and_urls(hook: ModuleType, text: str) -> None:
+def test_ignores_measurement_units(tmp_path: Path, text: str) -> None:
     # Arrange
-    markdown = text
+    payload = tool_payload("Write", file_path="guide.md", content=text)
 
     # Act
-    hits = hook.find_hits(markdown)
+    output = send_payload("post-edit", payload, tmp_path / "rules.md")
 
     # Assert
-    assert hits == []
+    assert output is None
 
 
-def test_reports_no_hits_in_empty_text(hook: ModuleType) -> None:
-    # Arrange
-    text = ""
-
-    # Act
-    hits = hook.find_hits(text)
-
-    # Assert
-    assert hits == []
-
-
-def test_reports_all_hits_in_source_order_with_line_numbers(hook: ModuleType) -> None:
-    # Arrange
-    text = "版と関所\n> 床\n" + "a" * 55 + "テストが落ちる"
-
-    # Act
-    hits = hook.find_hits(text)
-
-    # Assert
-    assert [(hit.line, hit.matched) for hit in hits] == [
-        (1, "版"),
-        (1, "関所"),
-        (3, "落ち"),
-    ]
-    assert hits[0].excerpt == "版と関所"
-    assert len(hits[2].excerpt) <= 40 and "落ち" in hits[2].excerpt
-
-
-def test_an_exclusion_only_suppresses_the_match_it_overlaps(hook: ModuleType) -> None:
-    # Arrange
-    text = "新版の出版"
-
-    # Act
-    hits = hook.find_hits(text)
-
-    # Assert
-    assert [hit.matched for hit in hits] == ["版"]
-
-
-@pytest.mark.parametrize("prefix", ["", " ", "ファイル  ", "を", "、"])
-def test_reports_standalone_unit_after_skipping_at_most_one_ascii_space(
-    hook: ModuleType, prefix: str
+@pytest.mark.parametrize("text", ["判定の単位を変える", "単位で比べる"])
+def test_reports_standalone_units_outside_measurements(
+    tmp_path: Path, text: str
 ) -> None:
     # Arrange
-    text = f"{prefix}単位を指定する。"
+    payload = tool_payload("Write", file_path="guide.md", content=text)
 
     # Act
-    hits = hook.find_hits(text)
+    output = send_payload("post-edit", payload, tmp_path / "rules.md")
 
     # Assert
-    assert [hit.matched for hit in hits] == ["単位"]
+    assert "「単位」" in block_reason(output)
 
 
-def test_ignores_hidden_html_content_and_reports_visible_text(hook: ModuleType) -> None:
+@pytest.mark.parametrize(
+    "text", ["「孤児」と書かず", "『版』", "「版数」", "「1234567版」", "「版『語』」"]
+)
+def test_ignores_short_japanese_quote_mentions(tmp_path: Path, text: str) -> None:
     # Arrange
-    html = (
-        '<SCRIPT>const x = "`版";</SCRIPT><style>.版{}</style>\n'
-        '<pre><code>版</code>版</pre><code title="a>b">版</code>\n'
-        '<p title="ここ > 版">clean</p>'
-    )
+    payload = tool_payload("Write", file_path="guide.md", content=text)
 
     # Act
-    hidden = hook.find_hits(html)
-    visible = hook.find_hits(html + "<p>新版</p>")
+    output = send_payload("post-edit", payload, tmp_path / "rules.md")
 
     # Assert
-    assert hidden == []
-    assert [(hit.line, hit.matched) for hit in visible] == [(3, "版")]
+    assert output is None
 
 
-def test_ignores_nested_html_and_still_scans_the_following_text(
-    hook: ModuleType,
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [("「最終決定だけ載せろ」と言われた", "載せ"), ("「版\n」", "版")],
+)
+def test_reports_words_in_quotes_outside_the_short_same_line_limit(
+    tmp_path: Path, text: str, match: str
 ) -> None:
     # Arrange
-    html = (
-        '<pre><!-- </pre> --><script>const x = "</pre>";</script>'
-        "<code><code>版</code>床</code>網</pre><p>関所</p>"
-    )
+    payload = tool_payload("Write", file_path="guide.md", content=text)
 
     # Act
-    hits = hook.find_hits(html)
+    output = send_payload("post-edit", payload, tmp_path / "rules.md")
 
     # Assert
-    assert [hit.matched for hit in hits] == ["関所"]
-
-
-def test_escaped_backticks_do_not_hide_visible_text(hook: ModuleType) -> None:
-    # Arrange
-    markdown = r"\`版\`"
-
-    # Act
-    hits = hook.find_hits(markdown)
-
-    # Assert
-    assert [hit.matched for hit in hits] == ["版"]
-
-
-def test_inline_code_at_the_start_of_a_line_keeps_following_text_visible(
-    hook: ModuleType,
-) -> None:
-    # Arrange
-    markdown = "```網``` と 版\n関所"
-
-    # Act
-    hits = hook.find_hits(markdown)
-
-    # Assert
-    assert [(hit.line, hit.matched) for hit in hits] == [(1, "版"), (2, "関所")]
-
-
-def test_hook_labels_match_the_real_rule_table(hook: ModuleType) -> None:
-    # Arrange
-    markdown = RULE_PATH.read_text(encoding="utf-8")
-    rows = [
-        line.split("|")[1].strip()
-        for line in markdown.splitlines()
-        if line.startswith("| ")
-    ]
-    assert rows.pop(0) == "書かない語"
-
-    # Act
-    hook_labels = {rule.label for rule in hook.RULES}
-
-    # Assert
-    assert hook_labels == set(rows)
+    assert f"「{match}」" in block_reason(output)
 
 
 @pytest.mark.parametrize("rule_content", [None, "Unparsable rules", "valid"])
@@ -527,42 +325,197 @@ def test_bash_checks_only_github_publish_commands(
         assert output is None
 
 
-def test_stop_blocks_assistant_text_after_the_latest_user_message(
-    tmp_path: Path,
+@pytest.fixture
+def session_rule(tmp_path: Path) -> Path:
+    path = tmp_path / "rules.md"
+    path.write_text(
+        "| 書かない語 | 意味に合わせた書き方 |\n"
+        "| --- | --- |\n"
+        "| 版 | バージョン |\n"
+        "| 単位（単独の名詞として） | まとまり、範囲、粒度 |\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_prompt_lists_the_words_even_without_session_history(
+    session_rule: Path,
 ) -> None:
     # Arrange
-    payload = write_transcript(
-        tmp_path / "transcript.jsonl",
-        {"type": "user", "message": {"content": "continue"}},
-        text_record("assistant", "新版"),
-    )
+    payload: dict[str, object] = {}
 
     # Act
-    output = send_payload("stop", payload, tmp_path / "rules.md")
+    lines = prompt_lines(send_payload("prompt", payload, session_rule))
 
     # Assert
-    reason = block_reason(output)
-    assert "「版」" in reason
-    assert reason.endswith(STOP_INSTRUCTION)
+    assert len(lines) == 1
+    word_list = lines[0].removeprefix(PROMPT_HEADER)
+    words = word_list.split("、")
+    assert words[:3] == ["確かめる", "確かめ", "版"]
+    assert "効く" in words and words[-2:] == ["の段", "片方"]
+    assert not set("()（）〜").intersection(word_list)
+    assert len(words) == len(set(words))
 
 
-def test_stop_allows_completion_on_the_second_stop_attempt(tmp_path: Path) -> None:
+def test_stop_silently_records_the_word_and_prompt_includes_its_suggestion(
+    session_rule: Path,
+) -> None:
     # Arrange
-    payload = write_transcript(
-        tmp_path / "transcript.jsonl",
-        text_record("user", "continue"),
-        text_record("assistant", "版"),
-    )
-    payload["stop_hook_active"] = True
+    session = {"session_id": "session-1"}
 
     # Act
-    output = send_payload("stop", payload, tmp_path / "rules.md")
+    stopped = send_payload(
+        "stop",
+        {**session, "last_assistant_message": "判定の単位を変える"},
+        session_rule,
+    )
+    prompted = send_payload("prompt", session, session_rule)
 
     # Assert
-    assert output is None
+    assert stopped is None
+    assert prompt_lines(prompted)[1:] == [
+        PREVIOUS_HITS_HEADER + "`単位` → まとまり、範囲、粒度"
+    ]
 
 
-def test_stop_detects_a_word_split_across_adjacent_text_blocks(tmp_path: Path) -> None:
+def test_prompt_mentions_previous_hits_only_once(session_rule: Path) -> None:
+    # Arrange
+    session = {"session_id": "session-1"}
+    send_payload("stop", {**session, "last_assistant_message": "新版"}, session_rule)
+
+    # Act
+    first = send_payload("prompt", session, session_rule)
+    second = send_payload("prompt", session, session_rule)
+
+    # Assert
+    assert len(prompt_lines(first)) == 2
+    assert prompt_lines(second) == prompt_lines(first)[:1]
+
+
+def test_prompt_lists_each_word_once_across_multiple_stops(session_rule: Path) -> None:
+    # Arrange
+    session = {"session_id": "session-1"}
+
+    # Act
+    send_payload("stop", {**session, "last_assistant_message": "新版"}, session_rule)
+    send_payload(
+        "stop", {**session, "last_assistant_message": "版と関所"}, session_rule
+    )
+    prompted = send_payload("prompt", session, session_rule)
+
+    # Assert
+    assert prompt_lines(prompted)[1:] == [
+        PREVIOUS_HITS_HEADER + "`版` → バージョン / `関所`"
+    ]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "session_id": "session-1",
+            "stop_hook_active": True,
+            "last_assistant_message": "版",
+        },
+        {"session_id": "session-1", "last_assistant_message": "clean"},
+        {"last_assistant_message": "版"},
+        {"session_id": "", "last_assistant_message": "版"},
+    ],
+)
+def test_stop_skips_recording_when_active_clean_or_missing_session(
+    session_rule: Path, payload: dict[str, object]
+) -> None:
+    # Arrange
+    state_dir = session_rule.parent / "state"
+
+    # Act
+    stopped = send_payload("stop", payload, session_rule, state_dir)
+
+    # Assert
+    assert stopped is None
+    assert list(state_dir.glob("*.json")) == []
+
+
+@pytest.mark.parametrize(
+    ("session_id", "other_id", "filename"),
+    [("session-1", "session-2", "session-1"), ("../A/中", "___A__", "___A__")],
+)
+def test_prompt_only_consumes_the_current_sessions_hits(
+    session_rule: Path, session_id: str, other_id: str, filename: str
+) -> None:
+    # Arrange
+    state_dir = session_rule.parent / "state"
+    session = {"session_id": session_id}
+    send_payload("stop", {**session, "last_assistant_message": "新版"}, session_rule)
+
+    # Act
+    other_session = {"session_id": other_id}
+    other = send_payload("prompt", other_session, session_rule)
+    record_available = (state_dir / f"{filename}.json").is_file()
+    send_payload(
+        "stop", {**other_session, "last_assistant_message": "関所"}, session_rule
+    )
+    same = send_payload("prompt", session, session_rule)
+    other_with_hits = send_payload("prompt", other_session, session_rule)
+
+    # Assert
+    assert len(prompt_lines(other)) == 1
+    assert record_available
+    assert prompt_lines(same)[1:] == [PREVIOUS_HITS_HEADER + "`版` → バージョン"]
+    assert prompt_lines(other_with_hits)[1:] == [PREVIOUS_HITS_HEADER + "`関所`"]
+    assert not (state_dir / f"{filename}.json").exists()
+
+
+@pytest.mark.parametrize(
+    "corrupt_content", ["{broken", '{"session-1": {"版": null}}', "fifo", None]
+)
+def test_hooks_proceed_when_the_state_is_corrupt_or_unwritable(
+    session_rule: Path, corrupt_content: str | None
+) -> None:
+    # Arrange
+    state_dir = session_rule.parent / "state"
+    session = {"session_id": "session-1"}
+    if corrupt_content is None:
+        state_dir.touch()
+    else:
+        state_dir.mkdir()
+        record_path = state_dir / "session-1.json"
+        if corrupt_content == "fifo":
+            os.mkfifo(record_path)
+        else:
+            record_path.write_text(corrupt_content, encoding="utf-8")
+
+    # Act
+    before = send_payload("prompt", session, session_rule, state_dir)
+    stopped = send_payload(
+        "stop", {**session, "last_assistant_message": "新版"}, session_rule, state_dir
+    )
+    after = send_payload("prompt", session, session_rule, state_dir)
+
+    # Assert
+    assert len(prompt_lines(before)) == 1
+    assert stopped is None
+    expected = [PREVIOUS_HITS_HEADER + "`版` → バージョン"] if corrupt_content else []
+    assert prompt_lines(after)[1:] == expected
+
+
+@pytest.mark.parametrize("stdin", ["{malformed", "", "null", "[]", '{"prompt": NaN}'])
+def test_prompt_exits_silently_for_missing_or_invalid_stdin(
+    tmp_path: Path, stdin: str
+) -> None:
+    # Arrange
+    missing_rule = tmp_path / "rules.md"
+
+    # Act
+    stdout = run_hook("prompt", stdin, missing_rule)
+
+    # Assert
+    assert stdout == ""
+
+
+def test_stop_records_a_word_split_across_adjacent_transcript_blocks(
+    tmp_path: Path,
+) -> None:
     # Arrange
     payload = write_transcript(
         tmp_path / "transcript.jsonl",
@@ -578,11 +531,15 @@ def test_stop_detects_a_word_split_across_adjacent_text_blocks(tmp_path: Path) -
         },
     )
 
+    rule_path = tmp_path / "rules.md"
+
     # Act
-    output = send_payload("stop", payload, tmp_path / "rules.md")
+    stopped = send_payload("stop", payload, rule_path)
+    prompted = send_payload("prompt", {"session_id": "session-1"}, rule_path)
 
     # Assert
-    assert "「関所」" in block_reason(output)
+    assert stopped is None
+    assert prompt_lines(prompted)[1] == PREVIOUS_HITS_HEADER + "`関所`"
 
 
 def test_stop_ignores_text_before_the_latest_genuine_user_message(
@@ -593,15 +550,19 @@ def test_stop_ignores_text_before_the_latest_genuine_user_message(
         tmp_path / "transcript.jsonl",
         text_record("user", "continue"),
         text_record("assistant", "版"),
-        text_record("user", "もう一度"),
+        {"type": "user", "message": {"content": "もう一度"}},
         text_record("assistant", "正常に完了"),
     )
 
+    rule_path = tmp_path / "rules.md"
+
     # Act
-    output = send_payload("stop", payload, tmp_path / "rules.md")
+    stopped = send_payload("stop", payload, rule_path)
+    prompted = send_payload("prompt", {"session_id": "session-1"}, rule_path)
 
     # Assert
-    assert output is None
+    assert stopped is None
+    assert len(prompt_lines(prompted)) == 1
 
 
 def test_stop_keeps_assistant_text_across_tool_results_and_sidechain_users(
@@ -621,30 +582,38 @@ def test_stop_keeps_assistant_text_across_tool_results_and_sidechain_users(
         text_record("assistant", "正常に完了"),
     )
 
+    rule_path = tmp_path / "rules.md"
+
     # Act
-    output = send_payload("stop", payload, tmp_path / "rules.md")
+    stopped = send_payload("stop", payload, rule_path)
+    prompted = send_payload("prompt", {"session_id": "session-1"}, rule_path)
 
     # Assert
-    reason = block_reason(output)
-    assert "「版」" in reason and "関所" not in reason and "床" not in reason
+    assert stopped is None
+    assert prompt_lines(prompted)[1] == PREVIOUS_HITS_HEADER + "`版`"
 
 
-def test_stop_allows_completion_when_the_transcript_is_missing(tmp_path: Path) -> None:
+def test_stop_skips_recording_when_the_transcript_is_missing(tmp_path: Path) -> None:
     # Arrange
     payload = {
+        "session_id": "session-1",
         "transcript_path": str(tmp_path / "missing.jsonl"),
         "stop_hook_active": False,
     }
 
+    rule_path = tmp_path / "rules.md"
+
     # Act
-    output = send_payload("stop", payload, tmp_path / "rules.md")
+    stopped = send_payload("stop", payload, rule_path)
+    prompted = send_payload("prompt", {"session_id": "session-1"}, rule_path)
 
     # Assert
-    assert output is None
+    assert stopped is None
+    assert len(prompt_lines(prompted)) == 1
 
 
 @pytest.mark.parametrize("invalid_record", ["{malformed", '{"type": "user"}'])
-def test_stop_allows_completion_when_the_transcript_is_malformed(
+def test_stop_skips_recording_when_the_transcript_is_malformed(
     tmp_path: Path, invalid_record: str
 ) -> None:
     # Arrange
@@ -655,11 +624,15 @@ def test_stop_allows_completion_when_the_transcript_is_malformed(
     with path.open("a", encoding="utf-8") as stream:
         stream.write(invalid_record + "\n")
 
+    rule_path = tmp_path / "rules.md"
+
     # Act
-    output = send_payload("stop", payload, tmp_path / "rules.md")
+    stopped = send_payload("stop", payload, rule_path)
+    prompted = send_payload("prompt", {"session_id": "session-1"}, rule_path)
 
     # Assert
-    assert output is None
+    assert stopped is None
+    assert len(prompt_lines(prompted)) == 1
 
 
 @pytest.mark.parametrize("mode", ["post-edit", "pre-tool", "stop"])
@@ -680,7 +653,12 @@ def test_entrypoint_exits_silently_for_invalid_payloads(
 @pytest.fixture
 def codex_call(tmp_path: Path) -> Callable[..., dict | None]:
     def call(event: str, **fields: object) -> dict | None:
-        mode = {"PreToolUse": "pre-tool", "PostToolUse": "post-edit"}.get(event, "stop")
+        mode = {
+            "PreToolUse": "pre-tool",
+            "PostToolUse": "post-edit",
+            "Stop": "stop",
+            "UserPromptSubmit": "prompt",
+        }[event]
         payload = {
             "session_id": "session-1",
             "transcript_path": None,
@@ -688,7 +666,7 @@ def codex_call(tmp_path: Path) -> Callable[..., dict | None]:
             "model": "codex",
             "turn_id": "turn-1",
             "hook_event_name": event,
-            **({"tool_use_id": "tool-1"} if event != "Stop" else {}),
+            **({"tool_use_id": "tool-1"} if mode in {"pre-tool", "post-edit"} else {}),
             **fields,
         }
         return send_payload(mode, payload, tmp_path / "rules.md")
@@ -746,49 +724,30 @@ def test_codex_patch_checks_only_added_document_lines(
 
 
 @pytest.mark.parametrize(
-    ("message", "active", "has_transcript", "blocked"),
-    [
-        ("新版", False, False, True),
-        ("clean", False, False, False),
-        (None, False, False, False),
-        ("新版", True, False, False),
-        (None, None, True, True),
-        ("", None, True, False),
-    ],
-    ids=[
-        "blocks_banned_words",
-        "allows_clean_text",
-        "allows_null_without_transcript",
-        "allows_active_stop",
-        "uses_transcript_for_null_with_no_active_flag",
-        "uses_empty_string_instead_of_transcript",
-    ],
+    ("message", "reminder"),
+    [("新版", "`版`"), ("", None), ("clean", None), (None, "`関所`")],
 )
-def test_codex_stop_checks_the_last_assistant_message(
+def test_codex_stop_prefers_the_last_assistant_message(
     codex_call: Callable[..., dict | None],
     tmp_path: Path,
     message: str | None,
-    active: bool | None,
-    has_transcript: bool,
-    blocked: bool,
+    reminder: str | None,
 ) -> None:
     # Arrange
-    fields: dict[str, object] = {"last_assistant_message": message}
-    if active is not None:
-        fields["stop_hook_active"] = active
-    if has_transcript:
-        path = tmp_path / "turn.jsonl"
-        assistant = text_record("assistant", "新版")
-        write_transcript(path, text_record("user", "start"), assistant)
-        fields["transcript_path"] = str(path)
+    transcript = write_transcript(
+        tmp_path / "turn.jsonl",
+        text_record("user", "start"),
+        text_record("assistant", "関所"),
+    )
+
     # Act
-    output = codex_call("Stop", **fields)
+    stopped = codex_call("Stop", last_assistant_message=message, **transcript)
+    prompted = codex_call("UserPromptSubmit", prompt="continue")
+
     # Assert
-    if blocked:
-        reason = block_reason(output)
-        assert "「版」" in reason and reason.splitlines()[-1] == STOP_INSTRUCTION
-    else:
-        assert output is None
+    assert stopped is None
+    expected = [PREVIOUS_HITS_HEADER + reminder] if reminder else []
+    assert prompt_lines(prompted)[1:] == expected
 
 
 @pytest.mark.parametrize(
