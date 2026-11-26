@@ -111,6 +111,7 @@ RULES = (
         "一段と",
     ),
     rule("片方", r"片方"),
+    rule("部品（システムの構成要素の意味）", r"部品"),
 )
 PATTERNS_BY_LABEL = {entry.label: entry.pattern for entry in RULES}
 MEASUREMENT_PREFIXES = (
