@@ -170,7 +170,12 @@ POST_EDIT_FIELDS = {"Write": "content", "Edit": "new_string"}
 PATCH_FILE_HEADERS = {"*** Add File", "*** Update File", "*** Delete File"}
 DOCUMENT_SUFFIXES = {".md", ".mdx", ".markdown", ".txt", ".html", ".htm"}
 EXCLUDED_DIRECTORIES = {"node_modules", ".git", "dist", "build"}
-EXCLUDED_FILES = {"ja-banned-words.md", "ja-banned-words.py", "test_ja_banned_words.py"}
+EXCLUDED_FILES = {
+    "ja-banned-words.md",
+    "ja-banned-words.py",
+    "test_ja_banned_words.py",
+    "ja_words_review_page.html",
+}
 MESSAGE_HEADER = (
     "禁止語が含まれています（~/.claude/rules/ja-banned-words.md）。"
     "表に従って書き直してください。"

@@ -230,6 +230,7 @@ def test_post_edit_scans_the_edit_replacement(tmp_path: Path) -> None:
         "rules/ja-banned-words.md",
         "ja-banned-words.py",
         "test_ja_banned_words.py",
+        "scripts/ja_words_review_page.html",
         "node_modules/guide.md",
         ".git/docs/guide.md",
         "project/dist/guide.md",

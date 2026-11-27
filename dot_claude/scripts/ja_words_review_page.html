@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>言葉の選別</title>
+<title>akapen</title>
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNjAgMTYwIj48cmVjdCB4PSI0IiB5PSI0IiB3aWR0aD0iMTUyIiBoZWlnaHQ9IjE1MiIgcng9IjMwIiBmaWxsPSIjZmJmY2ZiIiBzdHJva2U9IiMxZDI0MjIiIHN0cm9rZS1vcGFjaXR5PSIuMTUiIHN0cm9rZS13aWR0aD0iMiIvPjx0ZXh0IHg9IjgwIiB5PSIxMTgiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZvbnQtZmFtaWx5PSJIaXJhZ2lubyBNaW5jaG8gUHJvTiwgWXUgTWluY2hvLCBzZXJpZiIgZm9udC13ZWlnaHQ9IjYwMCIgZm9udC1zaXplPSI5MiIgZmlsbD0iIzFkMjQyMiI+54mIPC90ZXh0PjxwYXRoIGQ9Ik0zNCA4MCBRIDUyIDk4LCA2NiAxMjQgUSAxMDAgNzQsIDE0NCAzMCIgc3Ryb2tlPSIjZDIzODJjIiBzdHJva2Utd2lkdGg9IjkiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZmlsbD0ibm9uZSIvPjx0ZXh0IHg9IjQwIiB5PSIzOCIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC1mYW1pbHk9IkhpcmFnaW5vIE1hcnUgR290aGljIFByb04sIEhpcmFnaW5vIFNhbnMsIHNhbnMtc2VyaWYiIGZvbnQtd2VpZ2h0PSI3MDAiIGZvbnQtc2l6ZT0iMjIiIGZpbGw9IiNkMjM4MmMiIHRyYW5zZm9ybT0icm90YXRlKC04IDQwIDMyKSI+dmVyLjwvdGV4dD48L3N2Zz4=">
 <style>
 /* Layout: one column of specimen cards, each word set large like a proof mark, two decisions under it. */
 :root {
@@ -92,12 +93,19 @@ button:disabled { cursor: default; opacity: .55; }
 .empty { text-align: center; padding: 40px 16px; color: var(--muted); border: 1px dashed var(--line); border-radius: 10px; }
 .empty strong { display: block; color: var(--ink); font-family: var(--font-word); font-size: 1.2rem; margin-bottom: 6px; }
 @media (prefers-reduced-motion: no-preference) { .card { transition: opacity .2s; } }
+.logo { margin: 0; line-height: 0; }
+.logo svg { height: 76px; max-width: 100%; width: auto; color: var(--ink); }
+.lg-word { font-family: var(--font-word); font-weight: 600; font-size: 58px; fill: currentColor; }
+.lg-pen { stroke: var(--pen); fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.lg-fix { font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", sans-serif; font-weight: 700; font-size: 26px; fill: var(--pen); }
+.lg-mark { font-family: "Avenir Next", "Helvetica Neue", sans-serif; font-weight: 800; font-size: 56px; letter-spacing: -1px; fill: currentColor; }
+.lg-red { fill: var(--pen); }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <h1>言葉の選別</h1>
+    <h1 class="logo"><svg viewBox="0 0 420 150" role="img" aria-label="akapen"><text x="22" y="112" class="lg-word">写し</text><path d="M30 72 Q 46 90, 60 112 Q 104 64, 172 32" class="lg-pen" stroke-width="7"/><path d="M36 62 L 46 46 L 56 62" class="lg-pen" stroke-width="3.5"/><text x="6" y="36" class="lg-fix" transform="rotate(-4 50 30)">コピー</text><text x="186" y="108" class="lg-mark"><tspan class="lg-red">aka</tspan><tspan>pen</tspan></text><path d="M190 122 C 240 128, 300 126, 398 118" class="lg-pen" stroke-width="3" opacity=".55"/></svg></h1>
     <div class="tally" aria-live="polite">
       <span>未選択 <b id="n-open">0</b></span>
       <span>禁止 <b id="n-ban">0</b></span>
