@@ -357,7 +357,7 @@ def test_prompt_lists_the_words_even_without_session_history(
     word_list = lines[0].removeprefix(PROMPT_HEADER)
     words = word_list.split("、")
     assert words[:3] == ["確かめる", "確かめ", "版"]
-    assert "効く" in words and words[-2:] == ["置き場所", "穴"]
+    assert "効く" in words and words[-2:] == ["通りすがり", "閉じ込める"]
     assert not set("()（）〜").intersection(word_list)
     assert len(words) == len(set(words))
 
