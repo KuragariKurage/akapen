@@ -1,4 +1,7 @@
 import importlib.util
+import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -317,18 +320,212 @@ def test_inline_code_at_the_start_of_a_line_keeps_following_text_visible(
     assert [(hit.line, hit.matched) for hit in hits] == [(1, "版"), (2, "関所")]
 
 
-def test_hook_labels_match_the_real_rule_table(hook: ModuleType) -> None:
+WORD_TABLE = "| 書かない語 | 意味に合わせた書き方 |"
+USAGE_TABLE = "| しない書き方 | 代わりの書き方 |"
+USAGE_LABEL = "見出しを文にする"
+USAGE_PATTERN = r"^#{1,6} .+ました$"
+USAGE_REMINDER = "次の書き方をしない: "
+
+
+def table_labels(markdown: str, header: str) -> list[str]:
+    lines = iter(markdown.splitlines())
+    assert next((line for line in lines if line == header), None) == header
+    assert next(lines).replace(" ", "") == "|---|---|"
+    labels = []
+    for line in lines:
+        if not line.startswith("|"):
+            break
+        labels.append(line.split("|")[1].strip())
+    return labels
+
+
+def test_hook_labels_match_both_real_rule_tables(hook: ModuleType) -> None:
     # Arrange
     markdown = RULE_PATH.read_text(encoding="utf-8")
-    rows = [
-        line.split("|")[1].strip()
-        for line in markdown.splitlines()
-        if line.startswith("| ")
-    ]
-    assert rows.pop(0) == "書かない語"
 
     # Act
-    hook_labels = {rule.label for rule in hook.RULES}
+    word_labels = [rule.label for rule in hook.RULES]
+    usage_labels = [rule.label for rule in hook.USAGE_RULES]
 
     # Assert
-    assert hook_labels == set(rows)
+    assert word_labels == table_labels(markdown, WORD_TABLE)
+    assert usage_labels == table_labels(markdown, USAGE_TABLE)
+
+
+def test_usage_rules_match_visible_headings_without_matching_normal_lines(
+    hook: ModuleType,
+) -> None:
+    # Arrange
+    heading = "## 結果を確認しました"
+    normal = "結果を確認しました"
+    text = f"{heading}\n{normal}\n> {heading}\n```md\n{heading}\n```"
+    usage_rules = (hook.rule(USAGE_LABEL, USAGE_PATTERN),)
+
+    # Act
+    hits = hook.find_hits(text, usage_rules=usage_rules)
+
+    # Assert
+    assert [(hit.line, hit.label) for hit in hits] == [(1, USAGE_LABEL)]
+
+
+def test_prompt_lists_every_usage_table_label_without_regex_rules(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    path = tmp_path / "rules.md"
+    second_label = "定型句で始める"
+    path.write_text(
+        f"{WORD_TABLE}\n|---|---|\n| 版 | バージョン |\n\n"
+        f"{USAGE_TABLE}\n|---|---|\n"
+        f"| {USAGE_LABEL} | 名詞句にします。 |\n"
+        f"| {second_label} | 要点から始めます。 |\n",
+        encoding="utf-8",
+    )
+
+    # Act
+    reminder = json.loads(run_usage_hook("prompt", {}, path, with_regex=False))
+
+    # Assert
+    lines = reminder["hookSpecificOutput"]["additionalContext"].splitlines()
+    assert lines[1:] == [USAGE_REMINDER + USAGE_LABEL + " / " + second_label]
+
+
+def test_prompt_omits_the_usage_line_when_the_table_is_empty(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    path = tmp_path / "rules.md"
+    path.write_text(f"{USAGE_TABLE}\n|---|---|\n", encoding="utf-8")
+
+    # Act
+    reminder = json.loads(run_usage_hook("prompt", {}, path))
+
+    # Assert
+    lines = reminder["hookSpecificOutput"]["additionalContext"].splitlines()
+    assert len(lines) == 1
+
+
+def test_prompt_uses_regex_labels_when_the_rule_file_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    path = tmp_path / "missing-rules.md"
+
+    # Act
+    reminder = json.loads(run_usage_hook("prompt", {}, path))
+
+    # Assert
+    lines = reminder["hookSpecificOutput"]["additionalContext"].splitlines()
+    assert lines[1:] == [USAGE_REMINDER + USAGE_LABEL]
+
+
+def run_usage_hook(
+    mode: str, payload: dict[str, str], rule_path: Path, *, with_regex: bool = True
+) -> str:
+    driver = (
+        "import runpy, sys\n"
+        "hook = runpy.run_path(sys.argv.pop(1))\n"
+        "usage = hook['rule'](sys.argv.pop(1), sys.argv.pop(1))\n"
+        "raise SystemExit(hook['main'](usage_rules=(usage,)))"
+    )
+    command = [sys.executable, str(HOOK_PATH), mode]
+    if with_regex:
+        command = [
+            sys.executable,
+            "-c",
+            driver,
+            str(HOOK_PATH),
+            USAGE_LABEL,
+            USAGE_PATTERN,
+            mode,
+        ]
+    result = subprocess.run(
+        command,
+        input=json.dumps(payload),
+        capture_output=True,
+        check=False,
+        text=True,
+        encoding="utf-8",
+        env={
+            **os.environ,
+            "JA_BANNED_WORDS_RULE": str(rule_path),
+            "JA_BANNED_WORDS_STATE_DIR": str(rule_path.parent / "state"),
+        },
+        timeout=5,
+    )
+    assert result.returncode == 0 and not result.stderr, result.stderr
+    return result.stdout
+
+
+def test_stop_reminds_once_using_the_usage_label_instead_of_the_matched_heading(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    path = tmp_path / "rules.md"
+    path.write_text(
+        f"{USAGE_TABLE}\n|---|---|\n| {USAGE_LABEL} | 名詞句にします。 |\n",
+        encoding="utf-8",
+    )
+    session = {"session_id": "usage-session"}
+
+    # Act
+    stopped = run_usage_hook(
+        "stop",
+        {
+            **session,
+            "last_assistant_message": "## 結果を確認しました\n## 手順を見直しました",
+        },
+        path,
+    )
+    prompted = json.loads(run_usage_hook("prompt", session, path))
+    prompted_again = json.loads(run_usage_hook("prompt", session, path))
+
+    # Assert
+    context = prompted["hookSpecificOutput"]["additionalContext"].splitlines()
+    assert not stopped
+    assert len(context) == 3 and context[2].endswith(
+        f"`{USAGE_LABEL}` → 名詞句にします。"
+    )
+    assert "結果を確認しました" not in context[2]
+    assert (
+        prompted_again["hookSpecificOutput"]["additionalContext"].splitlines()
+        == context[:2]
+    )
+
+
+def test_suggestions_include_both_tables_and_support_an_empty_usage_table(
+    hook: ModuleType, tmp_path: Path
+) -> None:
+    # Arrange
+    base = f"{WORD_TABLE}\n|---|---|\n| 版 | バージョン |\n\n{USAGE_TABLE}\n|---|---|\n"
+    empty = tmp_path / "empty-usage.md"
+    empty.write_text(base, encoding="utf-8")
+    populated = tmp_path / "with-usage.md"
+    populated.write_text(
+        base + f"| {USAGE_LABEL} | 名詞句にします。 |\n", encoding="utf-8"
+    )
+
+    # Act
+    word_suggestions = hook.load_suggestions(empty)
+    both = hook.load_suggestions(populated)
+
+    # Assert
+    assert word_suggestions == {"版": "バージョン"}
+    assert both == {**word_suggestions, USAGE_LABEL: "名詞句にします。"}
+
+
+def test_suggestions_cut_overlong_rows_before_they_reach_the_prompt(
+    hook: ModuleType, tmp_path: Path
+) -> None:
+    # Arrange
+    rule = tmp_path / "long-row.md"
+    rule.write_text(
+        f"{WORD_TABLE}\n|---|---|\n| 版 | {'指示' * 200} |\n\n{USAGE_TABLE}\n|---|---|\n",
+        encoding="utf-8",
+    )
+
+    # Act
+    suggestions = hook.load_suggestions(rule)
+
+    # Assert
+    assert len(suggestions["版"]) == 120

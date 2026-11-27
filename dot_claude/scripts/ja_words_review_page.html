@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>言葉の選別</title>
+<style>
+/* Layout: one column of specimen cards, each word set large like a proof mark, two decisions under it. */
+:root {
+  --bg: #eef1ef;
+  --paper: #fbfcfb;
+  --ink: #1d2422;
+  --muted: #5d6965;
+  --line: #d3dbd8;
+  --pen: #c62f27;
+  --pen-soft: #f6dcd9;
+  --keep: #2f6b5e;
+  --keep-soft: #d9ebe5;
+  --chip: #e4e9e7;
+  --font-word: "Hiragino Mincho ProN", "Yu Mincho", serif;
+  --font-ui: "Hiragino Sans", "Yu Gothic", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141917; --paper: #1c2321; --ink: #e8eeeb; --muted: #9aa8a3; --line: #2f3a37;
+    --pen: #ff7a6e; --pen-soft: #3a2221; --keep: #7cc7b4; --keep-soft: #1f3530; --chip: #26302d;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141917; --paper: #1c2321; --ink: #e8eeeb; --muted: #9aa8a3; --line: #2f3a37;
+  --pen: #ff7a6e; --pen-soft: #3a2221; --keep: #7cc7b4; --keep-soft: #1f3530; --chip: #26302d;
+  color-scheme: dark;
+}
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font-ui); font-size: 15px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 48px;
+}
+.wrap { max-width: 760px; margin: 0 auto; display: grid; gap: 18px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+h1 { font-family: var(--font-word); font-weight: 900; font-size: 1.5rem; margin: 0; letter-spacing: .04em; }
+.tally { display: flex; gap: 14px; font-variant-numeric: tabular-nums; color: var(--muted); font-size: .9rem; }
+.tally b { color: var(--ink); font-size: 1.05rem; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.tabs button {
+  font: inherit; font-size: .9rem; border: 1px solid var(--line); background: transparent; color: var(--muted);
+  padding: 4px 14px; border-radius: 999px; cursor: pointer;
+}
+.done {
+  font: inherit; font-weight: 700; padding: 4px 14px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--ink); color: var(--paper); cursor: pointer;
+}
+button:disabled { cursor: default; opacity: .55; }
+.tabs button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.note { color: var(--muted); font-size: .9rem; margin: 0; }
+.list { display: grid; gap: 12px; }
+.card {
+  background: var(--paper); border: 1px solid var(--line); border-radius: 10px;
+  padding: 16px 18px; display: grid; gap: 10px; min-width: 0;
+}
+.top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.word { font-family: var(--font-word); font-weight: 900; font-size: 2.1rem; line-height: 1.1; letter-spacing: .02em; }
+.word.usage { font-size: 1.3rem; }
+.card.ban .word { text-decoration: line-through; text-decoration-color: var(--pen); text-decoration-thickness: 3px; }
+.tag { font-size: .75rem; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+.tag.flagged { background: var(--pen-soft); color: var(--pen); font-weight: 700; }
+.tag.usage { background: var(--keep-soft); color: var(--keep); font-weight: 700; }
+.count { font-variant-numeric: tabular-nums; color: var(--muted); font-size: .85rem; margin-left: auto; }
+.meaning { margin: 0; }
+.origin { color: var(--muted); font-size: .85rem; }
+.subs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.subs .arrow { color: var(--keep); font-weight: 700; }
+.subs span.s { background: var(--keep-soft); color: var(--keep); border-radius: 6px; padding: 1px 8px; font-size: .9rem; }
+.subs.usage { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; overflow-wrap: anywhere; }
+.ex { margin: 0; color: var(--muted); font-size: .85rem; border-left: 2px solid var(--line); padding-left: 10px; overflow-wrap: anywhere; }
+.ex.usage { font-family: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
+.ex mark { background: var(--pen-soft); color: var(--ink); padding: 0 2px; border-radius: 3px; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.actions button {
+  font: inherit; font-weight: 700; padding: 8px 18px; border-radius: 8px; cursor: pointer; border: 1px solid transparent;
+}
+.b-ban { background: var(--pen); color: #fff; }
+.b-keep { background: transparent; color: var(--ink); border-color: var(--line) !important; }
+.b-undo { background: transparent; color: var(--muted); border: none; text-decoration: underline; padding-inline: 4px !important; }
+.actions button:focus-visible, .tabs button:focus-visible, .done:focus-visible { outline: 2px solid var(--keep); outline-offset: 2px; }
+.state { font-weight: 700; font-size: .9rem; align-self: center; }
+.card.ban .state { color: var(--pen); }
+.card.keep .state { color: var(--keep); }
+.card.keep { opacity: .72; }
+.card.applied { opacity: .55; }
+.empty { text-align: center; padding: 40px 16px; color: var(--muted); border: 1px dashed var(--line); border-radius: 10px; }
+.empty strong { display: block; color: var(--ink); font-family: var(--font-word); font-size: 1.2rem; margin-bottom: 6px; }
+@media (prefers-reduced-motion: no-preference) { .card { transition: opacity .2s; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>言葉の選別</h1>
+    <div class="tally" aria-live="polite">
+      <span>未選択 <b id="n-open">0</b></span>
+      <span>禁止 <b id="n-ban">0</b></span>
+      <span>見送り <b id="n-keep">0</b></span>
+    </div>
+    <button id="done" class="done" type="button" disabled>完了</button>
+  </header>
+  <div class="tabs" role="group" aria-label="表示">
+    <button id="tab-open" data-view="open" aria-pressed="true">未選択</button>
+    <button id="tab-done" data-view="done" aria-pressed="false">選択済み</button>
+    <button id="tab-all" data-view="all" aria-pressed="false">すべて</button>
+  </div>
+  <p class="note" id="note" role="status" hidden></p>
+  <div class="list" id="list">
+    <div class="empty"><strong>候補を読み込んでいます</strong>金曜のスキャンで見つかった語がここに並びます。</div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const listEl = document.getElementById("list");
+  const noteEl = document.getElementById("note");
+  const kinds = ["flagged", "usage", "judged"];
+  const kindLabels = { flagged: "あなたの指摘", usage: "書き方", judged: "読み直して検出" };
+  let view = "open";
+  let docs = [];
+  const doneEl = document.getElementById("done");
+  let loaded = false;
+  let busy = false;
+  let finished = false;
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+
+  function exampleNode(text, word) {
+    const p = el("p", "ex");
+    const s = String(text || "");
+    const i = word ? s.indexOf(word) : -1;
+    if (i < 0) { p.textContent = s; return p; }
+    p.append(document.createTextNode(s.slice(0, i)), el("mark", null, word), document.createTextNode(s.slice(i + word.length)));
+    return p;
+  }
+
+  function kindOf(d) {
+    return kinds.includes(d.kind) ? d.kind : "judged";
+  }
+
+  function suggestionNode(text, isUsage) {
+    const subs = el("div", isUsage ? "subs usage" : "subs");
+    subs.append(el("span", "arrow", "→"));
+    if (isUsage) {
+      subs.append(el("span", null, text));
+    } else {
+      String(text).split("、").filter(Boolean).slice(0, 5).forEach(s => subs.append(el("span", "s", s)));
+    }
+    return subs;
+  }
+
+  function stateOf(d) {
+    if (d.status === "applied") return "applied";
+    return d.decision === "ban" || d.decision === "keep" ? d.decision : "open";
+  }
+
+  function setBusy(value) {
+    busy = value;
+    doneEl.disabled = !loaded || busy || finished;
+    listEl.querySelectorAll("button").forEach(b => { b.disabled = busy || finished; });
+  }
+
+  async function save(route, body, onSaved, errorText) {
+    if (!loaded || busy || finished) return;
+    setBusy(true);
+    try {
+      const response = await fetch(route, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error(String(response.status));
+      onSaved(await response.json());
+    } catch {
+      showNote(errorText);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function decide(id, decision) {
+    return save("decide", { id, decision }, updated => {
+      docs = docs.map(d => d.id === id ? updated : d);
+      showNote("");
+      render();
+    }, "保存できませんでした。もう一度押してください。");
+  }
+
+  doneEl.addEventListener("click", () => save("done", {}, () => {
+    finished = true;
+    showNote("保存しました。このタブは閉じて大丈夫です。");
+  }, "保存できませんでした。もう一度押してください。"));
+
+  function card(d) {
+    const st = stateOf(d);
+    const kind = kindOf(d);
+    const isUsage = kind === "usage";
+    const c = el("article", "card " + st);
+    const top = el("div", "top");
+    top.append(el("span", isUsage ? "word usage" : "word", d.word));
+    top.append(el("span", "tag " + kind, kindLabels[kind]));
+    if (Number.isFinite(d.count)) top.append(el("span", "count", "今週 " + d.count + " 回"));
+    c.append(top);
+    if (d.meaning) c.append(el("p", "meaning", d.meaning));
+    if (d.origin) c.append(el("span", "origin", "元の英語: " + d.origin));
+    if (d.suggestion) c.append(suggestionNode(d.suggestion, isUsage));
+    (Array.isArray(d.examples) ? d.examples.slice(0, 2) : []).forEach(x => {
+      c.append(isUsage ? el("blockquote", "ex usage", x) : exampleNode(x, d.word));
+    });
+    const act = el("div", "actions");
+    if (st === "applied") {
+      act.append(el("span", "state", "反映済み"));
+    } else if (st === "open") {
+      const ban = el("button", "b-ban", "禁止にする");
+      const keep = el("button", "b-keep", "見送る");
+      ban.disabled = keep.disabled = busy || finished;
+      ban.addEventListener("click", () => decide(d.id, "ban"));
+      keep.addEventListener("click", () => decide(d.id, "keep"));
+      act.append(ban, keep);
+    } else {
+      act.append(el("span", "state", st === "ban" ? "禁止にする" : "見送る"));
+      const undo = el("button", "b-undo", "取り消す");
+      undo.disabled = busy || finished;
+      undo.addEventListener("click", () => decide(d.id, null));
+      act.append(undo);
+    }
+    c.append(act);
+    return c;
+  }
+
+  function render() {
+    const counts = { open: 0, ban: 0, keep: 0 };
+    docs.forEach(d => { const s = stateOf(d); if (s in counts) counts[s] += 1; });
+    document.getElementById("n-open").textContent = counts.open;
+    document.getElementById("n-ban").textContent = counts.ban;
+    document.getElementById("n-keep").textContent = counts.keep;
+    const shown = docs.filter(d => {
+      const s = stateOf(d);
+      if (view === "open") return s === "open";
+      if (view === "done") return s === "ban" || s === "keep";
+      return true;
+    });
+    listEl.replaceChildren();
+    if (!shown.length) {
+      const e = el("div", "empty");
+      if (view === "open" && docs.length) {
+        e.append(el("strong", null, "すべて選び終わりました"));
+        e.append(document.createTextNode("Claude に「選んだ」と伝えると、禁止にした語で PR を作ります。"));
+      } else {
+        e.append(el("strong", null, "候補はまだありません"));
+        e.append(document.createTextNode("金曜のスキャンのあと、ここに候補が並びます。"));
+      }
+      listEl.append(e);
+      return;
+    }
+    shown.forEach(d => listEl.append(card(d)));
+  }
+
+  function showNote(text) { noteEl.textContent = text; noteEl.hidden = !text; }
+
+  document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => {
+    view = b.dataset.view;
+    document.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    if (loaded) render();
+  }));
+
+  async function start() {
+    try {
+      const response = await fetch("candidates");
+      if (!response.ok) throw new Error(String(response.status));
+      ({ candidates: docs } = await response.json());
+      docs.sort((a, b) => kinds.indexOf(kindOf(a)) - kinds.indexOf(kindOf(b)) || (b.count || 0) - (a.count || 0));
+      loaded = true;
+      render();
+      setBusy(false);
+    } catch {
+      showNote("候補を読み込めませんでした。ページを開き直してください。");
+    }
+  }
+  start();
+})();
+</script>
+</body>
+</html>

@@ -114,7 +114,11 @@ RULES = (
     rule("部品（システムの構成要素の意味）", r"部品"),
     rule("終端（イベントやストリームの最後の意味）", r"終端", "終端記号", "終端抵抗"),
 )
-PATTERNS_BY_LABEL = {entry.label: entry.pattern for entry in RULES}
+USAGE_RULES: tuple[Rule, ...] = ()
+SUGGESTION_TABLES = (
+    ("書かない語", "意味に合わせた書き方"),
+    ("しない書き方", "代わりの書き方"),
+)
 MEASUREMENT_PREFIXES = (
     "計測の",
     "時間の",
@@ -160,6 +164,8 @@ NON_NEWLINE = re.compile(r"[^\n]")
 VISIBLE_TEXT = re.compile(r"[^\x00]+")
 PUBLISH_COMMAND = re.compile(r"\bgh\s+(pr|issue)\s+(create|edit|comment)\b")
 EXCERPT_LENGTH = 40
+LABEL_LIMIT = 40
+SUGGESTION_LIMIT = 120
 POST_EDIT_FIELDS = {"Write": "content", "Edit": "new_string"}
 PATCH_FILE_HEADERS = {"*** Add File", "*** Update File", "*** Delete File"}
 DOCUMENT_SUFFIXES = {".md", ".mdx", ".markdown", ".txt", ".html", ".htm"}
@@ -170,6 +176,7 @@ MESSAGE_HEADER = (
     "表に従って書き直してください。"
 )
 PROMPT_HEADER = "日本語で書くときは次の語を使わない（言い換えは ~/.claude/rules/ja-banned-words.md の表）: "
+USAGE_PROMPT_HEADER = "次の書き方をしない: "
 PREVIOUS_HITS_HEADER = (
     "前回の返答で次の語を使った。前の返答は言い直さず、今回から使わない: "
 )
@@ -284,11 +291,13 @@ def is_excluded(rule_entry: Rule, line: str, start: int, end: int) -> bool:
     )
 
 
-def line_hits(line: str, visible: str, number: int) -> list[Hit]:
+def line_hits(
+    line: str, visible: str, number: int, rules: tuple[Rule, ...]
+) -> list[Hit]:
     hits: list[tuple[int, Hit]] = []
     visible = mask_short_quotes(visible)
     for segment in VISIBLE_TEXT.finditer(visible):
-        for rule_entry in RULES:
+        for rule_entry in rules:
             for match in rule_entry.pattern.finditer(visible, *segment.span()):
                 start, end = match.span()
                 if is_excluded(rule_entry, line, start, end):
@@ -299,15 +308,21 @@ def line_hits(line: str, visible: str, number: int) -> list[Hit]:
     return [hit for _, hit in sorted(hits, key=lambda entry: entry[0])]
 
 
-def find_hits(text: str) -> list[Hit]:
+def find_hits(
+    text: str,
+    *,
+    rules: tuple[Rule, ...] = RULES,
+    usage_rules: tuple[Rule, ...] = USAGE_RULES,
+) -> list[Hit]:
     source = text.replace("\r\n", "\n").replace("\r", "\n")
+    active_rules = (*rules, *usage_rules)
     return [
         hit
         for number, (line, visible) in enumerate(
             zip(source.split("\n"), mask_markup(source).split("\n"), strict=True),
             start=1,
         )
-        for hit in line_hits(line, visible, number)
+        for hit in line_hits(line, visible, number, active_rules)
     ]
 
 
@@ -318,29 +333,12 @@ def table_cells(line: str) -> list[str]:
     return [cell.strip() for cell in re.split(r"(?<!\\)\|", row[1:-1])]
 
 
-def load_suggestions() -> dict[str, str]:
-    path = os.environ.get("JA_BANNED_WORDS_RULE")
-    try:
-        rule_path = (
-            Path(path).expanduser()
-            if path
-            else Path.home() / ".claude/rules/ja-banned-words.md"
-        )
-        lines = iter(rule_path.read_text(encoding="utf-8").splitlines())
-    except (OSError, ValueError, RuntimeError):
-        return {}
-
-    for line in lines:
-        if table_cells(line) == ["書かない語", "意味に合わせた書き方"]:
-            break
-    else:
-        return {}
-
+def table_suggestions(lines: Iterator[str]) -> dict[str, str]:
     separator = table_cells(next(lines, ""))
     if len(separator) != 2 or any(
         not re.fullmatch(r":?-+:?", cell) for cell in separator
     ):
-        return {}
+        raise ValueError("Invalid suggestion table separator")
 
     suggestions = {}
     for line in lines:
@@ -348,10 +346,45 @@ def load_suggestions() -> dict[str, str]:
         if not cells:
             break
         if len(cells) != 2 or not all(cells) or cells[0] in suggestions:
-            return {}
+            raise ValueError("Invalid suggestion table row")
         label, suggestion = cells
-        suggestions[label] = suggestion.replace(r"\|", "|")
+        # Rows reach every prompt, so a runaway row is cut instead of passed on whole.
+        suggestions[label[:LABEL_LIMIT]] = suggestion.replace(r"\|", "|")[
+            :SUGGESTION_LIMIT
+        ]
     return suggestions
+
+
+def load_suggestion_tables(
+    rule_path: Path | None = None,
+) -> tuple[dict[str, str], dict[str, str]] | None:
+    try:
+        path = rule_path or Path(
+            os.environ.get("JA_BANNED_WORDS_RULE")
+            or Path.home() / ".claude/rules/ja-banned-words.md"
+        )
+        path = path.expanduser()
+        if not path.is_file():
+            return None
+        lines = iter(path.read_text(encoding="utf-8").splitlines())
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+    tables = {header: {} for header in SUGGESTION_TABLES}
+    try:
+        for line in lines:
+            header = tuple(table_cells(line))
+            if header in tables:
+                tables[header].update(table_suggestions(lines))
+    except ValueError:
+        return {}, {}
+    word_header, usage_header = SUGGESTION_TABLES
+    return tables[word_header], tables[usage_header]
+
+
+def load_suggestions(rule_path: Path | None = None) -> dict[str, str]:
+    words, usages = load_suggestion_tables(rule_path) or ({}, {})
+    return words | usages
 
 
 def is_document_path(file_path: str) -> bool:
@@ -482,9 +515,15 @@ def stop_text(payload: dict[str, object]) -> str:
     return "\n".join(messages or ())
 
 
-def collect_hits(mode: str, payload: dict[str, object]) -> list[Hit]:
+def collect_hits(
+    mode: str,
+    payload: dict[str, object],
+    *,
+    rules: tuple[Rule, ...] = RULES,
+    usage_rules: tuple[Rule, ...] = USAGE_RULES,
+) -> list[Hit]:
     if mode == "stop":
-        return find_hits(stop_text(payload))
+        return find_hits(stop_text(payload), rules=rules, usage_rules=usage_rules)
 
     tool_name, tool_input = payload.get("tool_name"), payload.get("tool_input")
     if not isinstance(tool_name, str) or not isinstance(tool_input, dict):
@@ -495,7 +534,11 @@ def collect_hits(mode: str, payload: dict[str, object]) -> list[Hit]:
         texts = pre_tool_texts(tool_name, tool_input)
     else:
         return []
-    return [hit for text in texts for hit in find_hits(text)]
+    return [
+        hit
+        for text in texts
+        for hit in find_hits(text, rules=rules, usage_rules=usage_rules)
+    ]
 
 
 def format_reason(hits: list[Hit]) -> str:
@@ -518,16 +561,22 @@ def session_record_path(sid: str) -> Path:
     return directory / f"{filename}.json"
 
 
-def valid_hit_record(record: object) -> bool:
+def valid_hit_record(
+    record: object, patterns: dict[str, re.Pattern[str]], usage_labels: set[str]
+) -> bool:
     return isinstance(record, dict) and all(
         isinstance(label, str)
-        and label in PATTERNS_BY_LABEL
-        and PATTERNS_BY_LABEL[label].fullmatch(word) is not None
+        and (
+            (label in usage_labels and word == label)
+            or (label in patterns and patterns[label].fullmatch(word) is not None)
+        )
         for word, label in record.items()
     )
 
 
-def read_session_records(path: Path) -> dict[str, dict[str, str]]:
+def read_session_records(
+    path: Path, patterns: dict[str, re.Pattern[str]], usage_labels: set[str]
+) -> dict[str, dict[str, str]]:
     try:
         if not path.is_file() or path.is_symlink():
             return {}
@@ -535,7 +584,7 @@ def read_session_records(path: Path) -> dict[str, dict[str, str]]:
     except (OSError, ValueError, RuntimeError):
         return {}
     if not isinstance(records, dict) or not all(
-        valid_hit_record(record) for record in records.values()
+        valid_hit_record(record, patterns, usage_labels) for record in records.values()
     ):
         return {}
     return records
@@ -568,11 +617,17 @@ def consume_session_hits(
 
 
 def session_hits(
-    payload: dict[str, object], hits: list[Hit] | None = None
+    payload: dict[str, object],
+    hits: list[Hit] | None = None,
+    *,
+    rules: tuple[Rule, ...] = RULES,
+    usage_rules: tuple[Rule, ...] = USAGE_RULES,
 ) -> dict[str, str]:
     sid = payload.get("session_id")
     if not isinstance(sid, str) or not sid:
         return {}
+    patterns = {entry.label: entry.pattern for entry in rules}
+    usage_labels = {entry.label for entry in usage_rules}
     try:
         path = session_record_path(sid)
         if hits is not None:
@@ -581,13 +636,15 @@ def session_hits(
         try:
             # Serialize merges and consumption across hook processes.
             fcntl.flock(directory, fcntl.LOCK_EX)
-            records = read_session_records(path)
+            records = read_session_records(path, patterns, usage_labels)
             if hits is None:
                 return consume_session_hits(path, records, sid)
             record = records.get(sid, {})
-            new_hits = {
-                hit.matched: hit.label for hit in hits if hit.matched not in record
-            }
+            labels = (
+                (hit.label if hit.label in usage_labels else hit.matched, hit.label)
+                for hit in hits
+            )
+            new_hits = {word: label for word, label in labels if word not in record}
             write_session_records(path, {**records, sid: record | new_hits})
         finally:
             os.close(directory)
@@ -596,19 +653,31 @@ def session_hits(
     return {}
 
 
-def reminder_words() -> str:
+def reminder_words(rules: tuple[Rule, ...] = RULES) -> str:
     words = (
         part.strip().removeprefix("〜")
-        for entry in RULES
+        for entry in rules
         for part in re.sub(r"（[^）]*）", "", entry.label).split("、")
     )
     return "、".join(dict.fromkeys(words))
 
 
-def prompt_output(payload: dict[str, object]) -> dict[str, dict[str, str]]:
-    context = PROMPT_HEADER + reminder_words()
-    if record := session_hits(payload):
-        suggestions = load_suggestions()
+def prompt_output(
+    payload: dict[str, object],
+    *,
+    rules: tuple[Rule, ...] = RULES,
+    usage_rules: tuple[Rule, ...] = USAGE_RULES,
+) -> dict[str, dict[str, str]]:
+    context = PROMPT_HEADER + reminder_words(rules)
+    tables = load_suggestion_tables()
+    words, usages = tables or ({}, {})
+    usage_labels = (
+        list(usages) if tables is not None else [rule.label for rule in usage_rules]
+    )
+    if usage_labels:
+        context += "\n" + USAGE_PROMPT_HEADER + " / ".join(usage_labels)
+    if record := session_hits(payload, rules=rules, usage_rules=usage_rules):
+        suggestions = words | usages
         details = (
             f"`{word}` → {suggestion}"
             if (suggestion := suggestions.get(label))
@@ -628,7 +697,11 @@ def reject_invalid_constant(value: str) -> NoReturn:
     raise ValueError(value)
 
 
-def main() -> int:
+def main(
+    *,
+    rules: tuple[Rule, ...] = RULES,
+    usage_rules: tuple[Rule, ...] = USAGE_RULES,
+) -> int:
     if len(sys.argv) != 2:
         return 0
     mode = sys.argv[1]
@@ -637,12 +710,16 @@ def main() -> int:
         if not isinstance(payload, dict):
             return 0
         if mode == "prompt":
-            print(json.dumps(prompt_output(payload)))
+            print(
+                json.dumps(prompt_output(payload, rules=rules, usage_rules=usage_rules))
+            )
             return 0
-        if not (hits := collect_hits(mode, payload)):
+        if not (
+            hits := collect_hits(mode, payload, rules=rules, usage_rules=usage_rules)
+        ):
             return 0
         if mode == "stop":
-            session_hits(payload, hits)
+            session_hits(payload, hits, rules=rules, usage_rules=usage_rules)
             return 0
         reason = format_reason(hits)
         if mode == "pre-tool":
