@@ -70,6 +70,14 @@ def hook() -> ModuleType:
         ("部品（システムの構成要素の意味）", "部品が増える。"),
         ("終端（イベントやストリームの最後の意味）", "終端イベントを受け取る。"),
         ("終端（イベントやストリームの最後の意味）", "SSE の終端まで待つ。"),
+        ("通し（最初から最後までの確認の意味）", "通しで動作を確認する。"),
+        ("表（データベースのテーブルの意味）", "監査の表に行を足す。"),
+        ("鍵（資格情報や認証情報の意味）", "API の鍵を作り直す。"),
+        ("警報", "失敗に警報を付ける。"),
+        ("向き先", "スケジュールの向き先を変える。"),
+        ("突き合わせ", "記録を突き合わせる。"),
+        ("置き場、置き場所", "ログの置き場を決める。"),
+        ("穴（抜けや欠陥の意味）", "設計に穴がある。"),
     ],
 )
 def test_reports_the_label_for_each_banned_word(
@@ -146,6 +154,15 @@ def test_reports_the_label_for_each_banned_word(
         "効率",
         "終端記号",
         "終端抵抗",
+        "見通しが立つ",
+        "通して実行する",
+        "表に従って書く",
+        "公開鍵",
+        "秘密鍵",
+        "鍵になるのは",
+        "落とし穴",
+        "穴埋め",
+        "抜け穴",
         "処理の段階",
         "段落",
         "手段",
@@ -339,7 +356,9 @@ def table_labels(markdown: str, header: str) -> list[str]:
     return labels
 
 
-def test_hook_labels_match_both_real_rule_tables(hook: ModuleType) -> None:
+def test_word_labels_match_the_table_and_usage_rules_appear_in_the_usage_table(
+    hook: ModuleType,
+) -> None:
     # Arrange
     markdown = RULE_PATH.read_text(encoding="utf-8")
 
@@ -349,7 +368,7 @@ def test_hook_labels_match_both_real_rule_tables(hook: ModuleType) -> None:
 
     # Assert
     assert word_labels == table_labels(markdown, WORD_TABLE)
-    assert usage_labels == table_labels(markdown, USAGE_TABLE)
+    assert set(usage_labels) <= set(table_labels(markdown, USAGE_TABLE))
 
 
 def test_usage_rules_match_visible_headings_without_matching_normal_lines(
@@ -529,3 +548,52 @@ def test_suggestions_cut_overlong_rows_before_they_reach_the_prompt(
 
     # Assert
     assert len(suggestions["版"]) == 120
+
+
+@pytest.mark.parametrize(
+    ("label", "line"),
+    [
+        ("太字ラベルの箇条書き", "- **原因**: 設定の誤り"),
+        ("太字ラベルの箇条書き", "1. **マージ**：次のコマンドを使う"),
+        ("「形」でぼかす", "設定を読む形にします。"),
+        ("見出しに文や説明を続ける", "## 提案: 設定を分ける"),
+        ("見出しに文や説明を続ける", "## 原因は、設定の誤りだった"),
+        ("範囲をぼかす「まわり」", "設定まわりを直す。"),
+        ("範囲をぼかす「まわり」", "build まわりを直す。"),
+        ("決まり文句の書き出し", "1 点、確認があります。"),
+    ],
+)
+def test_reports_the_label_for_each_detectable_writing_habit(
+    hook: ModuleType, label: str, line: str
+) -> None:
+    # Arrange
+    text = line
+
+    # Act
+    hits = hook.find_hits(text)
+
+    # Assert
+    assert [hit.label for hit in hits] == [label]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "- 原因は設定の誤り",
+        "強調した **語** だけの文",
+        "## 原因",
+        "## ログ（直近 7 日、本番）",
+        "この形で進める。",
+        "家の周りを歩く。",
+        "ポイントは 1 点だけです。",
+    ],
+)
+def test_ignores_lines_without_the_writing_habits(hook: ModuleType, line: str) -> None:
+    # Arrange
+    text = line
+
+    # Act
+    hits = hook.find_hits(text)
+
+    # Assert
+    assert hits == []

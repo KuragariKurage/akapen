@@ -52,6 +52,7 @@ def isolated_env(tmp_path: Path) -> dict[str, str]:
         CLAUDE: str(tmp_path / "projects"),
         CODEX: str(tmp_path / "sessions"),
         "JA_WORDS_HOOK": str(SCRIPTS.parent / "hooks/ja-banned-words.py"),
+        "JA_BANNED_WORDS_RULE": str(SCRIPTS.parent / "rules/ja-banned-words.md"),
         "JA_WORDS_SECURITY_BIN": str(fake_security(tmp_path, status=44)),
         "USER": "weekly-test-user",
     }

@@ -53,7 +53,8 @@ def test_scan_reports_configured_usage_labels(
     overridden_input = scan(usage_hook)
 
     # Assert
-    assert default_input["banned_usages"] == []
+    assert "決まり文句の書き出し" in default_input["banned_usages"]
+    assert "「〜ではなく〜」の多用" in default_input["banned_usages"]
     assert overridden_input["banned_usages"] == [BANNED_USAGE]
     assert overridden_input["sample"] == [HEADING]
 

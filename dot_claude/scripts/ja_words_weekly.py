@@ -116,7 +116,10 @@ def banned_labels() -> tuple[list[str], list[str]]:
         sys.dont_write_bytecode = True
         spec.loader.exec_module(module)
         words = module.reminder_words().split("、")
-        usages = [entry.label for entry in getattr(module, "USAGE_RULES", ())]
+        regex_usages = [entry.label for entry in getattr(module, "USAGE_RULES", ())]
+        load_tables = getattr(module, "load_suggestion_tables", None)
+        tables = load_tables() if load_tables else None
+        usages = list(dict.fromkeys([*regex_usages, *(tables[1] if tables else {})]))
         return words, usages
     finally:
         sys.dont_write_bytecode = previous

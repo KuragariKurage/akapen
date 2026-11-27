@@ -60,7 +60,11 @@ def prompt_lines(output: dict | None) -> list[str]:
     assert output is not None
     context = output["hookSpecificOutput"]
     assert context["hookEventName"] == "UserPromptSubmit"
-    lines = context["additionalContext"].split("\n")
+    lines = [
+        line
+        for line in context["additionalContext"].split("\n")
+        if not line.startswith("次の書き方をしない: ")
+    ]
     assert lines[0].startswith(PROMPT_HEADER)
     return lines
 
@@ -353,7 +357,7 @@ def test_prompt_lists_the_words_even_without_session_history(
     word_list = lines[0].removeprefix(PROMPT_HEADER)
     words = word_list.split("、")
     assert words[:3] == ["確かめる", "確かめ", "版"]
-    assert "効く" in words and words[-2:] == ["部品", "終端"]
+    assert "効く" in words and words[-2:] == ["置き場所", "穴"]
     assert not set("()（）〜").intersection(word_list)
     assert len(words) == len(set(words))
 
