@@ -1,0 +1,112 @@
+"""Command-line interface for akapen."""
+
+import argparse
+import json
+import sys
+from math import isfinite
+from pathlib import Path
+
+from akapen.paths import reports_dir, rules_path
+from akapen.transcripts import parse_time
+
+HOOK_MODES = ("prompt", "pre-tool", "post-edit", "stop")
+DEFAULT_IDLE_TIMEOUT = 1800
+
+
+def positive_seconds(value: str) -> float:
+    seconds = float(value)
+    if not isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("Expected a finite positive number of seconds")
+    return seconds
+
+
+def add_hook_parser(commands: argparse._SubParsersAction) -> None:
+    hook = commands.add_parser("hook", help="run as a Claude Code or Codex hook")
+    # Unknown modes print nothing instead of failing, so a misconfigured hook never blocks.
+    hook.add_argument("mode", metavar="{" + ",".join(HOOK_MODES) + "}")
+
+
+def add_render_parser(commands: argparse._SubParsersAction) -> None:
+    render = commands.add_parser("render", help="render the Markdown rule tables")
+    render.add_argument("--rules", type=Path, default=None)
+    render.add_argument("--output", type=Path, required=True)
+    render.add_argument(
+        "--check", action="store_true", help="fail if the Markdown is out of date"
+    )
+
+
+def add_weekly_parsers(commands: argparse._SubParsersAction) -> None:
+    for command in ("scan", "run"):
+        options = commands.add_parser(command)
+        options.add_argument("--since", type=parse_time)
+        options.add_argument("--now", type=parse_time, help=argparse.SUPPRESS)
+    commands.add_parser("notice")
+    local_review = commands.add_parser("review")
+    local_review.add_argument("--path", type=Path)
+    local_review.add_argument("--no-open", action="store_true")
+    local_review.add_argument(
+        "--idle-timeout", type=positive_seconds, default=DEFAULT_IDLE_TIMEOUT
+    )
+    commands.add_parser("decisions").add_argument("--path", type=Path)
+    apply = commands.add_parser("mark-applied")
+    apply.add_argument("--path", type=Path)
+    apply.add_argument("ids", nargs="+")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="akapen", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    add_hook_parser(commands)
+    add_render_parser(commands)
+    add_weekly_parsers(commands)
+    return parser
+
+
+def review_command(args: argparse.Namespace, reports: Path) -> int:
+    from akapen.reports import decisions, latest_candidate_path, mark_applied
+    from akapen.review import review
+
+    path = (args.path or latest_candidate_path(reports)).expanduser().resolve()
+    if args.command == "decisions":
+        print(json.dumps(decisions(path), ensure_ascii=False))
+        return 0
+    report_dir = reports.resolve()
+    lock_dir = report_dir if path.is_relative_to(report_dir) else path.parent
+    if args.command == "mark-applied":
+        mark_applied(path, lock_dir, args.ids)
+        return 0
+    return review(path, lock_dir, args.idle_timeout, args.no_open)
+
+
+def weekly_command(args: argparse.Namespace) -> int:
+    from akapen.reports import report_lock
+    from akapen.scan import scan_or_run
+
+    try:
+        reports = reports_dir()
+        if args.command not in ("scan", "run"):
+            return review_command(args, reports)
+        reports.mkdir(parents=True, exist_ok=True)
+        with report_lock(reports):
+            return scan_or_run(args, reports)
+    except (ImportError, OSError, RecursionError, TypeError, ValueError) as error:
+        print(f"{args.command}: {error}", file=sys.stderr)
+        return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    # Imports stay inside each branch so the hook starts without loading the server.
+    if args.command == "hook":
+        from akapen.hook import run
+
+        return run(args.mode, sys.stdin)
+    if args.command == "render":
+        from akapen.render import render_file
+
+        return render_file(args.rules or rules_path(), args.output, args.check)
+    if args.command == "notice":
+        from akapen.scan import notice
+
+        return notice()
+    return weekly_command(args)

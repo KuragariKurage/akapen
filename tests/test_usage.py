@@ -2,9 +2,9 @@ import json
 from pathlib import Path
 
 import pytest
-from ja_words_weekly import banned_labels
-from ja_words_weekly_test_support import (
+from support import (
     CLAUDE,
+    TEMPLATE_RULES,
     blocks,
     candidate,
     claude,
@@ -18,6 +18,9 @@ from ja_words_weekly_test_support import (
     write_review_candidates,
     write_transcript,
 )
+
+from akapen.rules import load_rules
+from akapen.transcripts import banned_labels
 
 BANNED_USAGE = "見出しを文にする"
 HEADING = "## 結果を確認しました"
@@ -46,7 +49,6 @@ def test_banned_labels_returns_the_word_and_the_pattern_less_usage_from_the_rule
     env: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Arrange
-    monkeypatch.setenv("JA_RULES_LOADER", env["JA_RULES_LOADER"])
     monkeypatch.setenv("AKAPEN_RULES", str(write_rules(tmp_path / "rules.toml")))
 
     # Act
@@ -71,8 +73,8 @@ def test_scan_reports_configured_usage_labels(
     overridden_input = scan(usage_hook)
 
     # Assert
-    assert "決まり文句の書き出し" in default_input["banned_usages"]
-    assert "「〜ではなく〜」の多用" in default_input["banned_usages"]
+    template_usages = [entry.label for entry in load_rules(TEMPLATE_RULES).usages]
+    assert default_input["banned_usages"] == template_usages
     assert overridden_input["banned_usages"] == [BANNED_USAGE]
     assert overridden_input["sample"] == [HEADING]
 

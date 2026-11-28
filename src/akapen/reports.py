@@ -1,0 +1,129 @@
+"""Read and update the weekly candidate reports on disk."""
+
+import fcntl
+import json
+import os
+from collections.abc import Generator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from http import HTTPStatus
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Any
+
+
+def reject_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
+def read_object(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise FileNotFoundError(f"Expected a regular JSON file at {path}")
+    data = json.loads(path.read_text(encoding="utf-8"), parse_constant=reject_constant)
+    if not isinstance(data, dict):
+        raise TypeError(f"Expected a JSON object at {path}")
+    return data
+
+
+def atomic_write(path: Path, text: str) -> None:
+    temporary = None
+    try:
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(text)
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def write_json(path: Path, data: dict[str, Any]) -> None:
+    atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+
+
+@contextmanager
+def report_lock(directory: Path) -> Generator[None]:
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def candidate_entries(report: dict[str, Any]) -> list[dict[str, Any]]:
+    entries = report.get("candidates")
+    if not isinstance(entries, list) or not all(
+        isinstance(item, dict) for item in entries
+    ):
+        raise TypeError("Expected a list of candidate objects")
+    return entries
+
+
+def with_defaults(item: dict[str, Any]) -> dict[str, Any]:
+    return {"decision": None, "status": "open", **item}
+
+
+def decisions(path: Path) -> list[dict[str, Any]]:
+    return [
+        with_defaults(item)
+        for item in candidate_entries(read_object(path))
+        if item.get("decision") == "ban" and item.get("status", "open") != "applied"
+    ]
+
+
+def mark_applied(path: Path, lock_dir: Path, ids: list[str]) -> None:
+    requested = set(ids)
+    with report_lock(lock_dir):
+        report = read_object(path)
+        entries = candidate_entries(report)
+        unknown = requested.difference(
+            item["id"] for item in entries if isinstance(item.get("id"), str)
+        )
+        if unknown:
+            raise ValueError("Unknown candidate ids: " + ", ".join(sorted(unknown)))
+        updated = [
+            {**item, "status": "applied"}
+            if isinstance(item.get("id"), str) and item["id"] in requested
+            else item
+            for item in entries
+        ]
+        write_json(path, {**report, "candidates": updated})
+
+
+def update_decision(
+    path: Path, lock_dir: Path, candidate_id: str, decision: str | None
+) -> tuple[HTTPStatus, dict[str, Any]]:
+    with report_lock(lock_dir):
+        report = read_object(path)
+        entries = candidate_entries(report)
+        for index, item in enumerate(entries):
+            if item.get("id") != candidate_id:
+                continue
+            if item.get("status") == "applied":
+                return HTTPStatus.CONFLICT, {}
+            updated = {
+                **item,
+                "decision": decision,
+                "decided_at": datetime.now(UTC).isoformat()
+                if decision is not None
+                else None,
+            }
+            write_json(
+                path,
+                {
+                    **report,
+                    "candidates": [*entries[:index], updated, *entries[index + 1 :]],
+                },
+            )
+            return HTTPStatus.OK, with_defaults(updated)
+    return HTTPStatus.NOT_FOUND, {}
+
+
+def latest_candidate_path(reports: Path) -> Path:
+    path = read_object(reports / "latest.json").get("path")
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("No candidate path in latest.json")
+    return Path(path)

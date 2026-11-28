@@ -1,15 +1,11 @@
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
-from ja_words_weekly_test_support import (
+from support import (
     JUDGE_MARKER,
     KEYCHAIN_TOKEN,
-    NOTICE_COMMAND,
     OAUTH_TOKEN,
-    SCRIPTS,
     candidate,
     fake_cli,
     fake_security,
@@ -22,42 +18,6 @@ from ja_words_weekly_test_support import (
 @pytest.fixture
 def env(tmp_path: Path) -> dict[str, str]:
     return isolated_env(tmp_path)
-
-
-def test_settings_register_the_wrapped_session_start_hook_once() -> None:
-    # Arrange
-    template = SCRIPTS.parent / "modify_settings.json.tmpl"
-    test_script = SCRIPTS / "test_modify_settings.py"
-    notice = {"type": "command", "command": NOTICE_COMMAND, "timeout": 5}
-    existing = {"hooks": {"SessionStart": [{"matcher": "", "hooks": [notice, notice]}]}}
-
-    # Act
-    suite = subprocess.run(
-        [sys.executable, str(test_script), str(template)],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
-    rendered = [
-        subprocess.run(
-            [sys.executable, str(template)],
-            input=json.dumps(settings),
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        for settings in ({}, existing)
-    ]
-
-    # Assert
-    assert suite.returncode == 0, suite.stderr
-    for result in rendered:
-        assert result.returncode == 0, result.stderr
-        settings = json.loads(result.stdout)
-        assert result.stdout.count("session.ja_words_notice.v1") == 1
-        assert settings["hooks"]["SessionStart"] == [{"matcher": "", "hooks": [notice]}]
 
 
 def test_run_starts_the_judge_without_tools_mcp_user_settings_or_saved_session(

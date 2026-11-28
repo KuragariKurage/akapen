@@ -2,23 +2,18 @@ import json
 import os
 import re
 import shutil
-import subprocess
-import sys
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from support import TEMPLATE_RULES, run_hook
 
-CLAUDE_DIR = Path(__file__).resolve().parents[1]
-HOOK_PATH = CLAUDE_DIR / "hooks" / "ja-banned-words.py"
-RULES_PATH = CLAUDE_DIR.parent / "dot_config" / "akapen" / "rules.toml"
 SLACK_SEND = "mcp__plugin_slack_slack__slack_send_message"
 MESSAGE_HEADER = (
-    "禁止語が含まれています（~/.claude/rules/ja-banned-words.md）。"
-    "表に従って書き直してください。"
+    "禁止語が含まれています。各行の → の後にある言い換えに従って書き直してください。"
 )
-PROMPT_HEADER = "日本語で書くときは次の語を使わない（言い換えは ~/.claude/rules/ja-banned-words.md の表）: "
+PROMPT_HEADER = "日本語で書くときは次の語を使わない: "
 PREVIOUS_HITS_HEADER = (
     "前回の返答で次の語を使った。前の返答は言い直さず、今回から使わない: "
 )
@@ -53,35 +48,13 @@ hits = ["スコアの床"]
 
 
 def real_rules(directory: Path) -> Path:
-    return Path(shutil.copyfile(RULES_PATH, directory / "rules.toml"))
+    return Path(shutil.copyfile(TEMPLATE_RULES, directory / "rules.toml"))
 
 
 def small_rules(directory: Path) -> Path:
     path = directory / "rules.toml"
     path.write_text(SMALL_RULES, encoding="utf-8")
     return path
-
-
-def run_hook(
-    mode: str, stdin: str, rule_path: Path, state_dir: Path | None = None
-) -> str:
-    result = subprocess.run(
-        [sys.executable, str(HOOK_PATH), mode],
-        input=stdin,
-        capture_output=True,
-        check=False,
-        text=True,
-        encoding="utf-8",
-        env={
-            **os.environ,
-            "AKAPEN_RULES": str(rule_path),
-            "JA_BANNED_WORDS_STATE_DIR": str(state_dir or rule_path.parent / "state"),
-        },
-        timeout=5,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stderr == ""
-    return result.stdout
 
 
 def send_payload(
@@ -190,6 +163,28 @@ def test_post_edit_blocks_a_markdown_write(tmp_path: Path) -> None:
     assert "「版」" in block_reason(output)
 
 
+def first_template_word_with_hits() -> dict:
+    words = tomllib.loads(TEMPLATE_RULES.read_text(encoding="utf-8"))["word"]
+    return next(entry for entry in words if entry.get("hits"))
+
+
+def test_post_edit_blocks_a_markdown_write_with_the_entrys_suggestion(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    entry = first_template_word_with_hits()
+    payload = tool_payload("Write", file_path="docs/guide.md", content=entry["hits"][0])
+
+    # Act
+    output = send_payload("post-edit", payload, real_rules(tmp_path))
+
+    # Assert
+    reason = block_reason(output)
+    assert reason.splitlines()[0] == MESSAGE_HEADER
+    assert reason.splitlines()[1].endswith(f" → {entry['suggestion']}")
+    assert "~/.claude" not in reason
+
+
 def test_post_edit_scans_the_edit_replacement(tmp_path: Path) -> None:
     # Arrange
     payload = tool_payload(
@@ -213,7 +208,7 @@ def test_post_edit_scans_the_edit_replacement(tmp_path: Path) -> None:
         "rules/ja-banned-words.md",
         "ja-banned-words.py",
         "test_ja_banned_words.py",
-        "scripts/ja_words_review_page.html",
+        "src/akapen/data/review_page.html",
         "node_modules/guide.md",
         ".git/docs/guide.md",
         "project/dist/guide.md",
@@ -314,7 +309,9 @@ def session_rule(tmp_path: Path) -> Path:
     return small_rules(tmp_path)
 
 
-def test_prompt_lists_the_words_even_without_session_history(tmp_path: Path) -> None:
+def test_prompt_lists_every_template_word_even_without_session_history(
+    tmp_path: Path,
+) -> None:
     # Arrange
     payload: dict[str, object] = {}
 
@@ -325,7 +322,9 @@ def test_prompt_lists_the_words_even_without_session_history(tmp_path: Path) -> 
     assert len(lines) == 1
     word_list = lines[0].removeprefix(PROMPT_HEADER)
     words = word_list.split("、")
-    labels = [entry["label"] for entry in tomllib.loads(RULES_PATH.read_text())["word"]]
+    labels = [
+        entry["label"] for entry in tomllib.loads(TEMPLATE_RULES.read_text())["word"]
+    ]
     expected = [
         part.strip().removeprefix("〜")
         for label in labels
