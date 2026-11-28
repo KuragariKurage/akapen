@@ -25,7 +25,7 @@ Python 3.12 以上で動きます。実行時の依存はありません。
 | `akapen decisions [--path PATH]` | 禁止にしてまだルールへ反映していない候補を JSON で出力する |
 | `akapen mark-applied [--path PATH] ID...` | 候補を反映済みにする |
 
-`templates/` に、ルールの TOML とルール文書の Markdown の初期ファイルがあります。
+`src/akapen/data/templates/` に、ルールの TOML とルール文書の Markdown の初期ファイルがあります。
 
 ## 環境変数
 

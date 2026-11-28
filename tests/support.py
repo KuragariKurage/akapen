@@ -15,8 +15,8 @@ from urllib.request import ProxyHandler, Request, build_opener
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-TEMPLATE_RULES = REPO / "templates/rules.toml"
-TEMPLATE_MARKDOWN = REPO / "templates/ja-banned-words.md"
+TEMPLATE_RULES = REPO / "src/akapen/data/templates/rules.toml"
+TEMPLATE_MARKDOWN = REPO / "src/akapen/data/templates/ja-banned-words.md"
 AKAPEN = (sys.executable, "-m", "akapen")
 NOW = "2026-11-27T17:00:00+09:00"
 RECENT = "2026-11-24T08:00:00Z"
