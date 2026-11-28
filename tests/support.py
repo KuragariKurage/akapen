@@ -14,28 +14,25 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 import pytest
 
-SCRIPTS = Path(__file__).resolve().parent
-REPO = SCRIPTS.parents[1]
-SCRIPT = SCRIPTS / "ja_words_weekly.py"
+REPO = Path(__file__).resolve().parents[1]
+TEMPLATE_RULES = REPO / "templates/rules.toml"
+TEMPLATE_MARKDOWN = REPO / "templates/ja-banned-words.md"
+AKAPEN = (sys.executable, "-m", "akapen")
 NOW = "2026-11-27T17:00:00+09:00"
 RECENT = "2026-11-24T08:00:00Z"
 OLDER = "2026-11-17T08:00:00Z"
 DAY = "2026-11-27"
-REPORT = "JA_WORDS_REPORT_DIR"
-CLAUDE = "JA_WORDS_CLAUDE_ROOT"
-CODEX = "JA_WORDS_CODEX_ROOT"
+STATE = "AKAPEN_STATE_DIR"
+CLAUDE = "AKAPEN_CLAUDE_PROJECTS"
+CODEX = "AKAPEN_CODEX_SESSIONS"
+CLAUDE_BIN = "AKAPEN_CLAUDE_BIN"
 OAUTH_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
 KEYCHAIN_TOKEN = "test-keychain-oauth-token"
 JUDGE_MARKER = "<!-- ja-words-judge -->"
-NOTICE_COMMAND = (
-    'python "$HOME/.claude/hooks/_harness_wrap.py" '
-    "--rule-id session.ja_words_notice.v1 --opportunity session.start --timeout-ms 4000 "
-    '-- python "$HOME/.claude/scripts/ja_words_weekly.py" notice'
-)
 CANDIDATES_NOTICE = (
     "未選別の言葉の候補が {count} 件あります。"
     "最初の返答でユーザーに一言知らせ、了承を得てから "
-    "python3 ~/.claude/scripts/ja_words_weekly.py review で選別ページを開いてください。"
+    "akapen review で選別ページを開いてください。"
 )
 FAILURE_NOTICE = (
     "金曜の言葉のスキャンが失敗しました（{path}）。"
@@ -46,16 +43,51 @@ FAILURE_NOTICE = (
 
 
 def isolated_env(tmp_path: Path) -> dict[str, str]:
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    inherited = {
+        key: value
+        for key, value in os.environ.items()
+        if key != OAUTH_TOKEN and not key.startswith(("AKAPEN_", "XDG_"))
+    }
     return {
-        **{key: value for key, value in os.environ.items() if key != OAUTH_TOKEN},
-        REPORT: str(tmp_path / "reports"),
+        **inherited,
+        "HOME": str(home),
+        STATE: str(tmp_path / "state"),
         CLAUDE: str(tmp_path / "projects"),
         CODEX: str(tmp_path / "sessions"),
-        "JA_RULES_LOADER": str(SCRIPTS.parent / "hooks/ja_rules.py"),
-        "AKAPEN_RULES": str(SCRIPTS.parents[1] / "dot_config/akapen/rules.toml"),
-        "JA_WORDS_SECURITY_BIN": str(fake_security(tmp_path, status=44)),
+        "AKAPEN_RULES": str(TEMPLATE_RULES),
+        "AKAPEN_SESSION_DIR": str(tmp_path / "hook-sessions"),
+        "AKAPEN_SECURITY_BIN": str(fake_security(tmp_path, status=44)),
         "USER": "weekly-test-user",
     }
+
+
+def reports_of(env: dict[str, str]) -> Path:
+    return Path(env[STATE]) / "reports"
+
+
+def run_hook(
+    mode: str, stdin: str, rules: Path, session_dir: Path | None = None
+) -> str:
+    result = subprocess.run(
+        [*AKAPEN, "hook", mode],
+        input=stdin,
+        capture_output=True,
+        check=False,
+        text=True,
+        encoding="utf-8",
+        env={
+            **os.environ,
+            "AKAPEN_RULES": str(rules),
+            "AKAPEN_SESSION_DIR": str(session_dir or rules.parent / "state"),
+        },
+        cwd=rules.parent,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    return result.stdout
 
 
 def write_json(path: Path, payload: object) -> None:
@@ -110,9 +142,10 @@ def codex(role: str, text: str, phase: str | None = None) -> dict:
 def invoke(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     clock = ("--now", NOW) if args[0] in {"scan", "run"} else ()
     return subprocess.run(
-        [sys.executable, str(SCRIPT), *args, *clock],
+        [*AKAPEN, *args, *clock],
         input='{"hook_event_name":"SessionStart"}' if args[0] == "notice" else "",
         env=env,
+        cwd=env["HOME"],
         text=True,
         capture_output=True,
         check=False,
@@ -124,23 +157,19 @@ def scan(env: dict[str, str], *args: str) -> dict:
     result = invoke(env, "scan", *args)
     assert result.returncode == 0, result.stderr
     path = Path(result.stdout.strip())
-    assert path == Path(env[REPORT]) / DAY / "input.json"
+    assert path == reports_of(env) / DAY / "input.json"
     return read_json(path)
 
 
-def fake_cli(
-    tmp_path: Path,
-    env: dict[str, str],
-    output: str,
-    status: int = 0,
-    stderr: str = "fake stderr",
-) -> dict[str, str]:
-    cli = tmp_path / "fake-claude"
+def write_fake_claude(
+    cli: Path, tmp_path: Path, output: str, status: int = 0, stderr: str = "fake stderr"
+) -> Path:
+    cli.parent.mkdir(parents=True, exist_ok=True)
     cli.write_text(
         "#!/bin/sh\n"
         f'for arg in "$@"; do printf "%s\\0" "$arg"; done > {shlex.quote(str(tmp_path / "argv"))}\n'
         'test "$1" = -p || exit 2\n'
-        'test "$PWD" -ef "$JA_WORDS_REPORT_DIR" || exit 4\n'
+        'test "$PWD" -ef "$AKAPEN_STATE_DIR/reports" || exit 4\n'
         "input=$(cat)\n"
         'case "$input" in *\'"banned"\'*) ;; *) exit 3 ;; esac\n'
         'if [ "${CLAUDE_CODE_OAUTH_TOKEN+x}" ]; then '
@@ -151,7 +180,18 @@ def fake_cli(
         encoding="utf-8",
     )
     cli.chmod(0o700)
-    return {**env, "CLAUDE_BIN": str(cli)}
+    return cli
+
+
+def fake_cli(
+    tmp_path: Path,
+    env: dict[str, str],
+    output: str,
+    status: int = 0,
+    stderr: str = "fake stderr",
+) -> dict[str, str]:
+    cli = write_fake_claude(tmp_path / "fake-claude", tmp_path, output, status, stderr)
+    return {**env, CLAUDE_BIN: str(cli)}
 
 
 def fake_security(tmp_path: Path, status: int = 0) -> Path:
@@ -159,7 +199,7 @@ def fake_security(tmp_path: Path, status: int = 0) -> Path:
     security.write_text(
         "#!/bin/sh\n"
         f"touch {shlex.quote(str(tmp_path / 'security-called'))}\n"
-        'test "$*" = "find-generic-password -s ja-words-weekly -a weekly-test-user -w" || exit 2\n'
+        'test "$*" = "find-generic-password -s akapen -a weekly-test-user -w" || exit 2\n'
         f"printf ' %s \\n' {shlex.quote(KEYCHAIN_TOKEN)}\n"
         f"exit {status}\n",
         encoding="utf-8",
@@ -201,7 +241,7 @@ def write_pending_candidates(reports: Path, *words: str) -> Path:
 def write_review_candidates(
     env: dict[str, str], *items: dict, **fields: object
 ) -> Path:
-    reports = Path(env[REPORT])
+    reports = reports_of(env)
     path = reports / DAY / "candidates.json"
     write_json(path, {**fields, "candidates": items})
     write_json(reports / "latest.json", {"path": str(path)})
@@ -213,8 +253,9 @@ def review(
     env: dict[str, str], *options: str
 ) -> Iterator[tuple[subprocess.Popen[str], str]]:
     with subprocess.Popen(
-        [sys.executable, str(SCRIPT), "review", "--no-open", *options],
+        [*AKAPEN, "review", "--no-open", *options],
         env=env,
+        cwd=env["HOME"],
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

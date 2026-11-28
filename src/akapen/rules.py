@@ -1,11 +1,12 @@
-import os
+"""Load and validate the banned-word rules file."""
+
 import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-RULES_ENV = "AKAPEN_RULES"
-DEFAULT_RULES_PATH = Path("~/.config/akapen/rules.toml")
+from akapen.paths import rules_path
+
 KINDS = ("word", "usage")
 KNOWN_FILTERS = frozenset({"standalone-noun"})
 ALLOWED_KEYS = frozenset(
@@ -38,10 +39,6 @@ class RuleSet:
     @property
     def all(self) -> tuple[Rule, ...]:
         return (*self.words, *self.usages)
-
-
-def rules_path() -> Path:
-    return Path(os.environ.get(RULES_ENV) or DEFAULT_RULES_PATH).expanduser()
 
 
 def label_words(label: str) -> list[str]:

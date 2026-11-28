@@ -6,7 +6,7 @@ from socket import create_connection
 from urllib.parse import urlsplit
 
 import pytest
-from ja_words_weekly_test_support import (
+from support import (
     CANDIDATES_NOTICE,
     CLAUDE,
     CODEX,
@@ -17,7 +17,7 @@ from ja_words_weekly_test_support import (
     NOW,
     OLDER,
     RECENT,
-    REPORT,
+    TEMPLATE_RULES,
     blocks,
     candidate,
     claude,
@@ -29,6 +29,7 @@ from ja_words_weekly_test_support import (
     notice_context,
     post,
     read_json,
+    reports_of,
     request,
     request_with_host,
     review,
@@ -38,6 +39,8 @@ from ja_words_weekly_test_support import (
     write_review_candidates,
     write_transcript,
 )
+
+from akapen.rules import label_words, load_rules
 
 
 @pytest.fixture
@@ -62,7 +65,7 @@ def test_scan_defaults_to_the_last_seven_days(env: dict[str, str]) -> None:
     # Assert
     assert result["sample"] == ["最近の回答です。"]
     assert [flag["ts"] for flag in result["flags"]] == [RECENT]
-    assert not (Path(env[REPORT]) / "state.json").exists()
+    assert not (reports_of(env) / "state.json").exists()
 
 
 def test_scan_resumes_at_last_run_unless_since_overrides_it(
@@ -70,7 +73,7 @@ def test_scan_resumes_at_last_run_unless_since_overrides_it(
 ) -> None:
     # Arrange
     since = "2026-11-25T17:00:00+09:00"
-    write_json(Path(env[REPORT]) / "state.json", {"last_run": since})
+    write_json(reports_of(env) / "state.json", {"last_run": since})
     write_transcript(
         Path(env[CLAUDE]) / "project/chat.jsonl",
         claude("assistant", blocks("直前の回答です。"), "2026-11-25T07:59:59Z"),
@@ -283,7 +286,8 @@ def test_scan_uses_the_rules_file_words_as_its_banned_list(
     overridden = scan({**env, "AKAPEN_RULES": str(rules)})["banned"]
 
     # Assert
-    assert {"版", "終端"} <= set(deployed_shape)
+    template = load_rules(TEMPLATE_RULES).words
+    assert set(label_words(template[0].label)) <= set(deployed_shape)
     assert overridden == ["版", "終端", "検証用の語"]
 
 
@@ -300,7 +304,7 @@ def test_run_publishes_deduplicated_valid_candidates_and_advances_state(
         {"word": "不正なデータ"},
     ]
     output = f"\n```json\n{json.dumps(items)}\n```\n```json\n[]\n```\n"
-    reports = Path(env[REPORT])
+    reports = reports_of(env)
     path = reports / DAY / "candidates.json"
 
     # Act
@@ -328,7 +332,7 @@ def test_run_failure_preserves_state_and_records_cli_output(
     env: dict[str, str], tmp_path: Path
 ) -> None:
     # Arrange
-    reports = Path(env[REPORT])
+    reports = reports_of(env)
     state = reports / "state.json"
     original = {"last_run": OLDER, "extra": "preserve"}
     write_json(state, original)
@@ -359,7 +363,7 @@ def test_failure_redacts_the_oauth_token(env: dict[str, str], tmp_path: Path) ->
 
     # Act
     result = invoke(cli_env, "run")
-    log = (Path(env[REPORT]) / DAY / "error.log").read_text(encoding="utf-8")
+    log = (reports_of(env) / DAY / "error.log").read_text(encoding="utf-8")
 
     # Assert
     assert result.returncode == 1
@@ -372,7 +376,7 @@ def test_failed_run_records_a_session_start_notice_with_the_log_path(
     env: dict[str, str], tmp_path: Path
 ) -> None:
     # Arrange
-    reports = Path(env[REPORT])
+    reports = reports_of(env)
     log = reports / DAY / "error.log"
     invalid = {**candidate("項目群"), "examples": ["\ud800"]}
     cli_env = fake_cli(tmp_path, env, json.dumps([invalid]))
@@ -390,7 +394,7 @@ def test_failed_run_records_a_session_start_notice_with_the_log_path(
 
 def test_success_clears_the_failure_notice(env: dict[str, str], tmp_path: Path) -> None:
     # Arrange
-    reports = Path(env[REPORT])
+    reports = reports_of(env)
     error = reports / "last_error.json"
     failure = invoke(fake_cli(tmp_path, env, "[]", 7), "run")
     assert error.is_file()
@@ -408,7 +412,7 @@ def test_success_clears_the_failure_notice(env: dict[str, str], tmp_path: Path) 
 
 def test_notice_lists_candidates_before_failure(env: dict[str, str]) -> None:
     # Arrange
-    reports = Path(env[REPORT])
+    reports = reports_of(env)
     write_pending_candidates(reports, "項目群")
     log = reports / DAY / "error.log"
     write_json(reports / "last_error.json", {"path": str(log), "at": NOW})
@@ -425,7 +429,7 @@ def test_notice_lists_candidates_before_failure(env: dict[str, str]) -> None:
 
 def test_notice_keeps_candidates_on_corrupt_error(env: dict[str, str]) -> None:
     # Arrange
-    reports = Path(env[REPORT])
+    reports = reports_of(env)
     write_pending_candidates(reports, "項目群")
     (reports / "last_error.json").write_text("{", encoding="utf-8")
 
@@ -447,7 +451,7 @@ def test_run_publishes_an_empty_list_as_a_success(
 
     # Assert
     assert result.returncode == 0, result.stderr
-    reports = Path(env[REPORT])
+    reports = reports_of(env)
     path = reports / DAY / "candidates.json"
     assert read_json(path)["candidates"] == []
     assert read_json(reports / "latest.json") == {"path": str(path)}
@@ -456,7 +460,7 @@ def test_run_publishes_an_empty_list_as_a_success(
 
 def test_notice_counts_only_undecided_open_candidates(env: dict[str, str]) -> None:
     # Arrange
-    path = write_pending_candidates(Path(env[REPORT]), "項目群", "分類先")
+    path = write_pending_candidates(reports_of(env), "項目群", "分類先")
     report = read_json(path)
     write_json(
         path,
@@ -478,7 +482,7 @@ def test_notice_counts_only_undecided_open_candidates(env: dict[str, str]) -> No
 
 def test_notice_is_silent_when_all_candidates_are_decided(env: dict[str, str]) -> None:
     # Arrange
-    path = write_pending_candidates(Path(env[REPORT]), "項目群", "分類先")
+    path = write_pending_candidates(reports_of(env), "項目群", "分類先")
     write_json(
         path,
         {
@@ -501,7 +505,7 @@ def test_notice_is_silent_for_missing_corrupt_or_empty_reports(
     env: dict[str, str],
 ) -> None:
     # Arrange
-    reports = Path(env[REPORT])
+    reports = reports_of(env)
     latest = reports / "latest.json"
     path = reports / DAY / "candidates.json"
     ignored = [

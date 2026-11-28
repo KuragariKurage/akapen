@@ -1,0 +1,130 @@
+"""Scan transcripts, run the judge, and tell new sessions about pending candidates."""
+
+import argparse
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from akapen.judge import run_judge
+from akapen.paths import reports_dir
+from akapen.reports import (
+    atomic_write,
+    candidate_entries,
+    latest_candidate_path,
+    read_object,
+    write_json,
+)
+from akapen.transcripts import parse_time, scan_transcripts
+
+
+def scan_or_run(args: argparse.Namespace, reports: Path) -> int:
+    now = args.now or datetime.now().astimezone()
+    state_path = reports / "state.json"
+    state = read_object(state_path) if state_path.exists() else {}
+    last_run = state.get("last_run")
+    since = args.since or (
+        parse_time(last_run) if last_run is not None else now - timedelta(days=7)
+    )
+    directory = reports / now.date().isoformat()
+    directory.mkdir(exist_ok=True)
+    data = scan_transcripts(since, now)
+    input_path = directory / "input.json"
+    write_json(input_path, data)
+    if args.command == "scan":
+        print(input_path)
+        return 0
+
+    last_error_path = reports / "last_error.json"
+    candidates, error = run_judge(input_path, data, reports)
+    if candidates is None:
+        log = directory / "error.log"
+        atomic_write(log, error)
+        write_json(last_error_path, {"path": str(log), "at": now.isoformat()})
+        return 1
+
+    path = directory / "candidates.json"
+    write_json(
+        path,
+        {
+            "period": data["period"],
+            "created_at": now.isoformat(),
+            "candidates": candidates,
+        },
+    )
+    write_json(reports / "latest.json", {"path": str(path)})
+    write_json(state_path, {**state, "last_run": now.isoformat()})
+    last_error_path.unlink(missing_ok=True)
+    print(path)
+    return 0
+
+
+def read_notice_report(path: Path) -> dict[str, Any]:
+    try:
+        return read_object(path)
+    except (OSError, RecursionError, TypeError, ValueError):
+        return {}
+
+
+def pending_candidates_notice(reports: Path) -> str:
+    try:
+        candidates = candidate_entries(read_object(latest_candidate_path(reports)))
+    except (OSError, RecursionError, TypeError, ValueError):
+        return ""
+    count = sum(
+        item.get("decision") is None and item.get("status", "open") == "open"
+        for item in candidates
+    )
+    if not count:
+        return ""
+    return (
+        f"未選別の言葉の候補が {count} 件あります。"
+        "最初の返答でユーザーに一言知らせ、了承を得てから "
+        "akapen review で選別ページを開いてください。"
+    )
+
+
+def last_error_notice(reports: Path) -> str:
+    report = read_notice_report(reports / "last_error.json")
+    path, at = report.get("path"), report.get("at")
+    if (
+        not isinstance(path, str)
+        or not path.strip()
+        or "\0" in path
+        or not isinstance(at, str)
+    ):
+        return ""
+    try:
+        path.encode("utf-8")
+        parse_time(at)
+    except ValueError:
+        return ""
+    return (
+        f"金曜の言葉のスキャンが失敗しました（{path}）。"
+        "最初の返答でユーザーに一言知らせてください。"
+        "ログインが切れているときは ja-words-review スキルの"
+        "「無人実行のログイン」の手順を案内してください。"
+    )
+
+
+def notice() -> int:
+    try:
+        reports = reports_dir()
+    except (OSError, RuntimeError, ValueError):
+        return 0
+    context = "\n".join(
+        filter(None, (pending_candidates_notice(reports), last_error_notice(reports)))
+    )
+    if context:
+        print(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "SessionStart",
+                        "additionalContext": context,
+                    },
+                },
+                ensure_ascii=False,
+            )
+        )
+    return 0

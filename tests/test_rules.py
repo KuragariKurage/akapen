@@ -1,20 +1,14 @@
-import importlib.util
 import json
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
-from types import ModuleType
 
 import pytest
+from support import AKAPEN, TEMPLATE_MARKDOWN, TEMPLATE_RULES, run_hook
 
-CLAUDE_DIR = Path(__file__).resolve().parents[1]
-HOOK_PATH = CLAUDE_DIR / "hooks" / "ja-banned-words.py"
-LOADER_PATH = CLAUDE_DIR / "hooks" / "ja_rules.py"
-RENDER_PATH = CLAUDE_DIR / "scripts" / "ja_rules_render.py"
-RULES_PATH = CLAUDE_DIR.parent / "dot_config" / "akapen" / "rules.toml"
-MARKDOWN_PATH = CLAUDE_DIR / "rules" / "ja-banned-words.md"
+from akapen.rules import RulesError, load_rules
+
 USAGE_REMINDER = "次の書き方をしない: "
 HOOK_MODES = ("prompt", "post-edit", "pre-tool", "stop")
 MARKDOWN_TEMPLATE = (
@@ -31,49 +25,22 @@ WORD_ENTRY = (
 PATTERNLESS_USAGE = '[[usage]]\nlabel = "定型句で始める"\nsuggestion = "要点から書く"\n'
 
 
-@pytest.fixture(scope="module")
-def loader() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("ja_rules_loader_test", LOADER_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 def write_rules(directory: Path, content: str) -> Path:
     path = directory / "rules.toml"
     path.write_text(content, encoding="utf-8")
     return path
 
 
-def run_hook(mode: str, payload: object, rules: Path) -> str:
-    result = subprocess.run(
-        [sys.executable, str(HOOK_PATH), mode],
-        input=json.dumps(payload),
-        capture_output=True,
-        check=False,
-        text=True,
-        encoding="utf-8",
-        env={
-            **os.environ,
-            "AKAPEN_RULES": str(rules),
-            "JA_BANNED_WORDS_STATE_DIR": str(rules.parent / "state"),
-        },
-        timeout=5,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stderr == ""
-    return result.stdout
-
-
-def run_render(*args: str) -> subprocess.CompletedProcess[str]:
+def run_render(
+    *args: str, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(RENDER_PATH), *args],
+        [*AKAPEN, "render", *args],
         capture_output=True,
         check=False,
         text=True,
         encoding="utf-8",
+        env=env,
         timeout=10,
     )
 
@@ -81,19 +48,17 @@ def run_render(*args: str) -> subprocess.CompletedProcess[str]:
 def render_into(directory: Path, rules: Path, markdown: str) -> str:
     path = directory / "rules.md"
     path.write_text(markdown, encoding="utf-8")
-    result = run_render("--rules", str(rules), "--markdown", str(path))
+    result = run_render("--rules", str(rules), "--output", str(path))
     assert result.returncode == 0, result.stderr
     return path.read_text(encoding="utf-8")
 
 
-def test_the_real_rules_file_loads_without_validation_errors(
-    loader: ModuleType,
-) -> None:
+def test_the_real_rules_file_loads_without_validation_errors() -> None:
     # Arrange
-    path = RULES_PATH
+    path = TEMPLATE_RULES
 
     # Act
-    rule_set = loader.load_rules(path)
+    rule_set = load_rules(path)
 
     # Assert
     assert len(rule_set.words) > 0 and len(rule_set.usages) > 0
@@ -144,28 +109,28 @@ def test_the_real_rules_file_loads_without_validation_errors(
     ],
 )
 def test_loader_rejects_invalid_rules_with_a_validation_error(
-    loader: ModuleType, tmp_path: Path, content: str, message: str
+    tmp_path: Path, content: str, message: str
 ) -> None:
     # Arrange
     path = write_rules(tmp_path, content)
 
     # Act
-    with pytest.raises(loader.RulesError) as raised:
-        loader.load_rules(path)
+    with pytest.raises(RulesError) as raised:
+        load_rules(path)
 
     # Assert
     assert message in str(raised.value)
 
 
 def test_empty_rules_file_loads_to_zero_rules_and_prompt_still_succeeds(
-    loader: ModuleType, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     # Arrange
     path = write_rules(tmp_path, "")
 
     # Act
-    rule_set = loader.load_rules(path)
-    stdout = run_hook("prompt", {}, path)
+    rule_set = load_rules(path)
+    stdout = run_hook("prompt", "{}", path)
 
     # Assert
     assert rule_set.all == ()
@@ -190,7 +155,7 @@ def test_hook_prints_nothing_when_the_rules_file_is_missing_or_invalid(
     }
 
     # Act
-    stdout = run_hook(mode, payload, path)
+    stdout = run_hook(mode, json.dumps(payload), path)
 
     # Assert
     assert stdout == ""
@@ -207,8 +172,8 @@ def test_usage_without_pattern_is_listed_and_rendered_but_never_reported(
     }
 
     # Act
-    prompt = json.loads(run_hook("prompt", {}, rules))
-    edited = run_hook("post-edit", edit, rules)
+    prompt = json.loads(run_hook("prompt", "{}", rules))
+    edited = run_hook("post-edit", json.dumps(edit), rules)
     markdown = render_into(tmp_path, rules, MARKDOWN_TEMPLATE)
 
     # Assert
@@ -231,7 +196,7 @@ def test_suggestion_with_a_pipe_is_escaped_in_markdown_and_plain_in_the_reason(
 
     # Act
     markdown = render_into(tmp_path, rules, MARKDOWN_TEMPLATE)
-    output = json.loads(run_hook("pre-tool", payload, rules))
+    output = json.loads(run_hook("pre-tool", json.dumps(payload), rules))
 
     # Assert
     assert "| 版 | A \\| B |" in markdown
@@ -239,9 +204,15 @@ def test_suggestion_with_a_pipe_is_escaped_in_markdown_and_plain_in_the_reason(
     assert reason.splitlines()[1].endswith(" → A | B")
 
 
-def test_render_check_passes_on_the_committed_markdown() -> None:
+def test_render_check_passes_on_the_template_rules_and_markdown() -> None:
     # Arrange
-    args = ("--check", "--rules", str(RULES_PATH), "--markdown", str(MARKDOWN_PATH))
+    args = (
+        "--check",
+        "--rules",
+        str(TEMPLATE_RULES),
+        "--output",
+        str(TEMPLATE_MARKDOWN),
+    )
 
     # Act
     result = run_render(*args)
@@ -250,27 +221,61 @@ def test_render_check_passes_on_the_committed_markdown() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_render_check_fails_without_writing_after_a_suggestion_changes(
+def out_of_date_copy(directory: Path) -> tuple[Path, Path]:
+    markdown = Path(shutil.copyfile(TEMPLATE_MARKDOWN, directory / "rules.md"))
+    extra = '\n[[word]]\nlabel = "追加した語"\nsuggestion = "別の語"\n'
+    rules = write_rules(directory, TEMPLATE_RULES.read_text(encoding="utf-8") + extra)
+    return rules, markdown
+
+
+def test_render_updates_an_out_of_date_table_and_check_then_passes(
     tmp_path: Path,
 ) -> None:
     # Arrange
-    markdown = Path(shutil.copyfile(MARKDOWN_PATH, tmp_path / "rules.md"))
+    rules, markdown = out_of_date_copy(tmp_path)
     original = markdown.read_text(encoding="utf-8")
-    rules = RULES_PATH.read_text(encoding="utf-8")
-    changed = rules.replace(
-        'suggestion = "ゲート、必須チェック"', 'suggestion = "ゲート"'
-    )
-    assert changed != rules
-    changed_rules = write_rules(tmp_path, changed)
 
     # Act
-    result = run_render(
-        "--check", "--rules", str(changed_rules), "--markdown", str(markdown)
-    )
+    rendered = run_render("--rules", str(rules), "--output", str(markdown))
+    checked = run_render("--check", "--rules", str(rules), "--output", str(markdown))
+
+    # Assert
+    assert rendered.returncode == 0, rendered.stderr
+    assert checked.returncode == 0, checked.stderr
+    updated = markdown.read_text(encoding="utf-8")
+    assert "| 追加した語 | 別の語 |" in updated
+    assert updated.replace("| 追加した語 | 別の語 |\n", "") == original
+
+
+def test_render_check_fails_without_writing_on_an_out_of_date_markdown(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    rules, markdown = out_of_date_copy(tmp_path)
+    original = markdown.read_text(encoding="utf-8")
+
+    # Act
+    result = run_render("--check", "--rules", str(rules), "--output", str(markdown))
 
     # Assert
     assert result.returncode == 1
+    assert "out of date" in result.stderr
     assert markdown.read_text(encoding="utf-8") == original
+
+
+def test_render_reads_the_rules_from_akapen_rules_when_rules_is_omitted(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    rules, markdown = out_of_date_copy(tmp_path)
+    env = {**os.environ, "AKAPEN_RULES": str(rules)}
+
+    # Act
+    result = run_render("--output", str(markdown), env=env)
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert "| 追加した語 | 別の語 |" in markdown.read_text(encoding="utf-8")
 
 
 def test_render_leaves_prose_outside_the_markers_unchanged(tmp_path: Path) -> None:

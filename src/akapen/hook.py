@@ -1,268 +1,33 @@
+"""Claude Code and Codex hook: remind, block or record banned Japanese words."""
+
 import fcntl
-import importlib.util
 import json
 import os
 import re
-import sys
 import tempfile
-import unicodedata
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
-from types import ModuleType
-from typing import NoReturn
+from typing import NoReturn, TextIO
 
+from akapen.matching import Hit, find_hits, with_pattern
+from akapen.paths import session_dir
+from akapen.rules import Rule, RulesError, RuleSet, label_words, load_rules
 
-def load_sibling(name: str) -> ModuleType:
-    if (loaded := sys.modules.get(name)) is not None:
-        return loaded
-    spec = importlib.util.spec_from_file_location(
-        name, Path(__file__).resolve().with_name(f"{name}.py")
-    )
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot load {name}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-ja_rules = load_sibling("ja_rules")
-Rule = ja_rules.Rule
-RuleSet = ja_rules.RuleSet
-
-
-@dataclass(frozen=True)
-class Hit:
-    line: int
-    label: str
-    matched: str
-    excerpt: str
-
-
-def load_rule_set() -> RuleSet | None:
-    try:
-        return ja_rules.load_rules()
-    except ja_rules.RulesError:
-        return None
-
-
-def with_pattern(rules: tuple[Rule, ...]) -> tuple[Rule, ...]:
-    return tuple(entry for entry in rules if entry.pattern is not None)
-
-
-RULE_SET = load_rule_set()
-RULES = with_pattern(RULE_SET.words) if RULE_SET else ()
-USAGE_RULES = with_pattern(RULE_SET.usages) if RULE_SET else ()
-STANDALONE_NOUN = "standalone-noun"
-MEASUREMENT_PREFIXES = (
-    "計測の",
-    "時間の",
-    "通貨の",
-    "長さの",
-    "重さの",
-    "サイズの",
-    "数値の",
-    "値の",
-    "速度の",
-    "容量の",
-)
-MEASUREMENT_UNIT = re.compile(
-    r"[はがをにで]?\s*[（(]?(?:[a-zA-Z%µ]|ミリ秒|秒|分|時間|日|件|円|バイト|回|ピクセル)"
-)
-JAPANESE_QUOTES = re.compile("[「」『』]")
-QUOTE_OPENERS = {"」": "「", "』": "『"}
-MAX_QUOTE_LENGTH = 8
-
-HTML_MARKUP = re.compile(
-    r"<!--.*?(?:-->|\Z)"
-    r"""|<(?:!|(?P<closing>/)?(?P<tag>[a-z][a-z0-9:_-]*)(?=[\s/>]))"""
-    r"""(?:[^"'<>]|"[^"]*"|'[^']*')*>""",
-    re.IGNORECASE | re.DOTALL,
-)
-URL_CHAR = r"""[^\s<>()\[\]{}"'`、。〈〉「」『』【】]"""
-IGNORED_MARKUP = re.compile(
-    r"^[^\S\n]*>[^\n]*"
-    r"|^[ \t]*(?P<fence>`{3,}(?![^\n]*`)|~{3,})[^\n]*"
-    r"|(?P<escaped>\\[\\`])"
-    r"|(?<!`)(?P<ticks>`+)(?!`)"
-    r"(?:[^\n]|\n(?![ \t]*(?:\n|>|`{3,}|~{3,})))*?"
-    r"(?<!`)(?P=ticks)(?!`)"
-    r"|(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*://|www\.)"
-    rf"(?:{URL_CHAR}|\({URL_CHAR}*\)|\[{URL_CHAR}*\])+"
-    rf"|{HTML_MARKUP.pattern}",
-    re.IGNORECASE | re.MULTILINE | re.DOTALL,
-)
-RAW_HTML_END = {
-    tag: re.compile(rf"</{tag}\s*>", re.IGNORECASE) for tag in ("script", "style")
-}
-NON_NEWLINE = re.compile(r"[^\n]")
-VISIBLE_TEXT = re.compile(r"[^\x00]+")
+MODES = ("prompt", "pre-tool", "post-edit", "stop")
 PUBLISH_COMMAND = re.compile(r"\bgh\s+(pr|issue)\s+(create|edit|comment)\b")
-EXCERPT_LENGTH = 40
 POST_EDIT_FIELDS = {"Write": "content", "Edit": "new_string"}
 PATCH_FILE_HEADERS = {"*** Add File", "*** Update File", "*** Delete File"}
 DOCUMENT_SUFFIXES = {".md", ".mdx", ".markdown", ".txt", ".html", ".htm"}
 EXCLUDED_DIRECTORIES = {"node_modules", ".git", "dist", "build"}
-EXCLUDED_FILES = {
-    "ja-banned-words.md",
-    "ja-banned-words.py",
-    "test_ja_banned_words.py",
-    "ja_words_review_page.html",
-}
+EXCLUDED_FILES = {"ja-banned-words.md", "review_page.html"}
 MESSAGE_HEADER = (
-    "禁止語が含まれています（~/.claude/rules/ja-banned-words.md）。"
-    "表に従って書き直してください。"
+    "禁止語が含まれています。各行の → の後にある言い換えに従って書き直してください。"
 )
-PROMPT_HEADER = "日本語で書くときは次の語を使わない（言い換えは ~/.claude/rules/ja-banned-words.md の表）: "
+PROMPT_HEADER = "日本語で書くときは次の語を使わない: "
 USAGE_PROMPT_HEADER = "次の書き方をしない: "
 PREVIOUS_HITS_HEADER = (
     "前回の返答で次の語を使った。前の返答は言い直さず、今回から使わない: "
 )
-
-
-def opens_element(markup: re.Match[str]) -> bool:
-    return markup["closing"] is None and not markup[0].endswith("/>")
-
-
-def html_element_end(text: str, tag: str, offset: int) -> int:
-    if tag in RAW_HTML_END:
-        closing = RAW_HTML_END[tag].search(text, offset)
-        return closing.end() if closing else len(text)
-
-    depth = 1
-    while markup := HTML_MARKUP.search(text, offset):
-        current_tag = (markup["tag"] or "").lower()
-        offset = markup.end()
-        if current_tag == tag:
-            if markup["closing"]:
-                depth -= 1
-                if depth == 0:
-                    return offset
-            elif opens_element(markup):
-                depth += 1
-        elif current_tag in RAW_HTML_END and opens_element(markup):
-            offset = html_element_end(text, current_tag, offset)
-    return len(text)
-
-
-def ignored_end(text: str, markup: re.Match[str]) -> int:
-    fence = markup["fence"]
-    if fence:
-        marker = re.escape(fence[0])
-        closing_fence = re.compile(
-            rf"^[ \t]*{marker}{{{len(fence)},}}[ \t]*$", re.MULTILINE
-        )
-        closing = closing_fence.search(text, markup.end())
-        return closing.end() if closing else len(text)
-
-    tag = (markup["tag"] or "").lower()
-    if tag in {"script", "style", "pre", "code"} and opens_element(markup):
-        return html_element_end(text, tag, markup.end())
-    return markup.end()
-
-
-def mask_markup(text: str) -> str:
-    # Keep source offsets and newlines while preventing matches across hidden spans.
-    chunks = []
-    offset = 0
-    while markup := IGNORED_MARKUP.search(text, offset):
-        end = ignored_end(text, markup)
-        chunks.append(text[offset : markup.start()])
-        span = text[markup.start() : end]
-        chunks.append(span if markup["escaped"] else NON_NEWLINE.sub("\0", span))
-        offset = end
-    return "".join((*chunks, text[offset:]))
-
-
-def mask_short_quotes(line: str) -> str:
-    open_quotes: dict[str, list[int]] = {"「": [], "『": []}
-    masked: list[str] | None = None
-    for match in JAPANESE_QUOTES.finditer(line):
-        quote = match[0]
-        opener = QUOTE_OPENERS.get(quote)
-        if opener is None:
-            open_quotes[quote].append(match.end())
-        elif openings := open_quotes[opener]:
-            start = openings.pop()
-            end = match.start()
-            if end - start <= MAX_QUOTE_LENGTH:
-                if masked is None:
-                    masked = list(line)
-                masked[start:end] = "\0" * (end - start)
-    return "".join(masked) if masked is not None else line
-
-
-def follows_compound_prefix(line: str, start: int) -> bool:
-    index = start - 1
-    if index >= 0 and line[index] == " ":
-        index -= 1
-    if index < 0:
-        return False
-    prefix = line[index]
-    name = unicodedata.name(prefix, "")
-    return (
-        (prefix.isascii() and prefix.isalnum())
-        or name.startswith(
-            (
-                "CJK UNIFIED IDEOGRAPH-",
-                "CJK COMPATIBILITY IDEOGRAPH-",
-                "KATAKANA LETTER",
-                "KATAKANA ITERATION MARK",
-                "HALFWIDTH KATAKANA LETTER",
-            )
-        )
-        or prefix in "ーｰ"
-    )
-
-
-def is_excluded(rule_entry: Rule, line: str, start: int, end: int) -> bool:
-    return any(
-        line.find(word, max(0, start - len(word) + 1), end + len(word) - 1) >= 0
-        for word in rule_entry.excludes
-    ) or (
-        rule_entry.filter == STANDALONE_NOUN
-        and (
-            follows_compound_prefix(line, start)
-            or line.endswith(MEASUREMENT_PREFIXES, 0, start)
-            or MEASUREMENT_UNIT.match(line, end) is not None
-        )
-    )
-
-
-def line_hits(
-    line: str, visible: str, number: int, rules: tuple[Rule, ...]
-) -> list[Hit]:
-    hits: list[tuple[int, Hit]] = []
-    visible = mask_short_quotes(visible)
-    for segment in VISIBLE_TEXT.finditer(visible):
-        for rule_entry in rules:
-            for match in rule_entry.pattern.finditer(visible, *segment.span()):
-                start, end = match.span()
-                if is_excluded(rule_entry, line, start, end):
-                    continue
-                excerpt_start = max(0, start - (EXCERPT_LENGTH - (end - start)) // 2)
-                excerpt = line[excerpt_start : excerpt_start + EXCERPT_LENGTH].strip()
-                hits.append((start, Hit(number, rule_entry.label, match[0], excerpt)))
-    return [hit for _, hit in sorted(hits, key=lambda entry: entry[0])]
-
-
-def find_hits(
-    text: str,
-    *,
-    rules: tuple[Rule, ...] = RULES,
-    usage_rules: tuple[Rule, ...] = USAGE_RULES,
-) -> list[Hit]:
-    source = text.replace("\r\n", "\n").replace("\r", "\n")
-    active_rules = (*rules, *usage_rules)
-    return [
-        hit
-        for number, (line, visible) in enumerate(
-            zip(source.split("\n"), mask_markup(source).split("\n"), strict=True),
-            start=1,
-        )
-        for hit in line_hits(line, visible, number, active_rules)
-    ]
 
 
 def is_document_path(file_path: str) -> bool:
@@ -430,12 +195,8 @@ def format_reason(hits: list[Hit], rule_set: RuleSet) -> str:
 
 
 def session_record_path(sid: str) -> Path:
-    override = os.environ.get("JA_BANNED_WORDS_STATE_DIR")
-    directory = (
-        Path(override) if override else Path(tempfile.gettempdir()) / "ja-banned-words"
-    )
     filename = re.sub(r"[^A-Za-z0-9_-]", "_", sid)
-    return directory / f"{filename}.json"
+    return session_dir() / f"{filename}.json"
 
 
 def valid_hit_record(
@@ -531,7 +292,7 @@ def session_hits(
 
 
 def reminder_words(rules: tuple[Rule, ...]) -> str:
-    words = (word for entry in rules for word in ja_rules.label_words(entry.label))
+    words = (word for entry in rules for word in label_words(entry.label))
     return "、".join(dict.fromkeys(words))
 
 
@@ -562,38 +323,36 @@ def reject_invalid_constant(value: str) -> NoReturn:
     raise ValueError(value)
 
 
-def main(rule_set: RuleSet | None = RULE_SET) -> int:
-    if len(sys.argv) != 2 or rule_set is None:
-        return 0
-    mode = sys.argv[1]
+def hook_output(mode: str, payload: dict[str, object], rule_set: RuleSet) -> object:
+    if mode == "prompt":
+        return prompt_output(payload, rule_set)
+    if not (hits := collect_hits(mode, payload, rule_set)):
+        return None
+    if mode == "stop":
+        session_hits(payload, rule_set, hits)
+        return None
+    reason = format_reason(hits, rule_set)
+    if mode == "pre-tool":
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        }
+    return {"decision": "block", "reason": reason}
+
+
+def run(mode: str, stdin: TextIO) -> int:
+    # A failing hook must never block the agent, so every error ends silently.
     try:
-        payload = json.load(sys.stdin, parse_constant=reject_invalid_constant)
+        rule_set = load_rules()
+        payload = json.load(stdin, parse_constant=reject_invalid_constant)
         if not isinstance(payload, dict):
             return 0
-        if mode == "prompt":
-            print(json.dumps(prompt_output(payload, rule_set)))
-            return 0
-        if not (hits := collect_hits(mode, payload, rule_set)):
-            return 0
-        if mode == "stop":
-            session_hits(payload, rule_set, hits)
-            return 0
-        reason = format_reason(hits, rule_set)
-        if mode == "pre-tool":
-            output = {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": reason,
-                }
-            }
-        else:
-            output = {"decision": "block", "reason": reason}
-        print(json.dumps(output))
-    except (OSError, ValueError, RuntimeError):
+        output = hook_output(mode, payload, rule_set)
+        if output is not None:
+            print(json.dumps(output))
+    except (OSError, ValueError, RuntimeError, RulesError):
         return 0
     return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

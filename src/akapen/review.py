@@ -1,23 +1,26 @@
-"""Serve and update a local weekly wording report."""
+"""Serve a local page for choosing which candidate words to ban."""
 
-import fcntl
 import json
-import os
 import secrets
 import subprocess
-from collections.abc import Iterator
-from contextlib import contextmanager, suppress
-from datetime import UTC, datetime
+from contextlib import suppress
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
 from pathlib import Path
 from socket import SHUT_RD, socket
-from tempfile import NamedTemporaryFile
 from threading import Event, Lock
 from time import monotonic
 from typing import Any
 
-PAGE = Path(__file__).with_name("ja_words_review_page.html")
+from akapen.reports import (
+    candidate_entries,
+    read_object,
+    reject_constant,
+    update_decision,
+    with_defaults,
+)
+
 CSP = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     "connect-src 'self'; img-src 'self' data:"
@@ -26,117 +29,6 @@ LOOPBACK = "127.0.0.1"
 MAX_BODY_BYTES = 64 * 1024
 POLL_INTERVAL = 0.1
 SOCKET_TIMEOUT = 5
-DEFAULT_IDLE_TIMEOUT = 1800
-
-
-def reject_constant(value: str) -> None:
-    raise ValueError(f"Invalid JSON constant: {value}")
-
-
-def read_object(path: Path) -> dict[str, Any]:
-    if not path.is_file():
-        raise FileNotFoundError(f"Expected a regular JSON file at {path}")
-    data = json.loads(path.read_text(encoding="utf-8"), parse_constant=reject_constant)
-    if not isinstance(data, dict):
-        raise TypeError(f"Expected a JSON object at {path}")
-    return data
-
-
-def atomic_write(path: Path, text: str) -> None:
-    temporary = None
-    try:
-        with NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, delete=False
-        ) as stream:
-            temporary = Path(stream.name)
-            stream.write(text)
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
-
-def write_json(path: Path, data: dict[str, Any]) -> None:
-    atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-
-
-@contextmanager
-def report_lock(directory: Path) -> Iterator[None]:
-    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(descriptor)
-
-
-def candidate_entries(report: dict[str, Any]) -> list[dict[str, Any]]:
-    entries = report.get("candidates")
-    if not isinstance(entries, list) or not all(
-        isinstance(item, dict) for item in entries
-    ):
-        raise TypeError("Expected a list of candidate objects")
-    return entries
-
-
-def with_defaults(item: dict[str, Any]) -> dict[str, Any]:
-    return {"decision": None, "status": "open", **item}
-
-
-def decisions(path: Path) -> list[dict[str, Any]]:
-    return [
-        with_defaults(item)
-        for item in candidate_entries(read_object(path))
-        if item.get("decision") == "ban" and item.get("status", "open") != "applied"
-    ]
-
-
-def mark_applied(path: Path, lock_dir: Path, ids: list[str]) -> None:
-    requested = set(ids)
-    with report_lock(lock_dir):
-        report = read_object(path)
-        entries = candidate_entries(report)
-        unknown = requested.difference(
-            item["id"] for item in entries if isinstance(item.get("id"), str)
-        )
-        if unknown:
-            raise ValueError("Unknown candidate ids: " + ", ".join(sorted(unknown)))
-        updated = [
-            {**item, "status": "applied"}
-            if isinstance(item.get("id"), str) and item["id"] in requested
-            else item
-            for item in entries
-        ]
-        write_json(path, {**report, "candidates": updated})
-
-
-def update_decision(
-    path: Path, lock_dir: Path, candidate_id: str, decision: str | None
-) -> tuple[HTTPStatus, dict[str, Any]]:
-    with report_lock(lock_dir):
-        report = read_object(path)
-        entries = candidate_entries(report)
-        for index, item in enumerate(entries):
-            if item.get("id") != candidate_id:
-                continue
-            if item.get("status") == "applied":
-                return HTTPStatus.CONFLICT, {}
-            updated = {
-                **item,
-                "decision": decision,
-                "decided_at": datetime.now(UTC).isoformat()
-                if decision is not None
-                else None,
-            }
-            write_json(
-                path,
-                {
-                    **report,
-                    "candidates": [*entries[:index], updated, *entries[index + 1 :]],
-                },
-            )
-            return HTTPStatus.OK, with_defaults(updated)
-    return HTTPStatus.NOT_FOUND, {}
 
 
 class ReviewServer(ThreadingHTTPServer):
@@ -158,15 +50,19 @@ class ReviewServer(ThreadingHTTPServer):
         self.finished = Event()
         self.last_request = monotonic()
 
-    def verify_request(self, request: socket, client_address: tuple[str, int]) -> bool:
-        request.settimeout(SOCKET_TIMEOUT)
-        with self.connections_lock:
-            self.connections.add(request)
+    def verify_request(
+        self, request: socket | tuple[bytes, socket], client_address: object
+    ) -> bool:
+        if isinstance(request, socket):
+            request.settimeout(SOCKET_TIMEOUT)
+            with self.connections_lock:
+                self.connections.add(request)
         return True
 
-    def shutdown_request(self, request: socket) -> None:
-        with self.connections_lock:
-            self.connections.discard(request)
+    def shutdown_request(self, request: socket | tuple[bytes, socket]) -> None:
+        if isinstance(request, socket):
+            with self.connections_lock:
+                self.connections.discard(request)
         super().shutdown_request(request)
 
     def server_close(self) -> None:
@@ -188,7 +84,7 @@ class ReviewServer(ThreadingHTTPServer):
 
 
 class ReviewHandler(BaseHTTPRequestHandler):
-    server: ReviewServer
+    server: ReviewServer  # ty: ignore[incompatible-mutable-override]
 
     def log_message(self, format: str, *args: Any) -> None:
         pass
@@ -315,7 +211,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
 
 def review(path: Path, lock_dir: Path, idle_timeout: float, no_open: bool) -> int:
     candidate_entries(read_object(path))
-    with ReviewServer(path, lock_dir, PAGE.read_bytes()) as server:
+    page = files("akapen").joinpath("data/review_page.html").read_bytes()
+    with ReviewServer(path, lock_dir, page) as server:
         url = f"http://{server.authorities[0]}{server.route}"
         print(url, flush=True)
         if not no_open:
