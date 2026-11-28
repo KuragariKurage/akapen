@@ -41,10 +41,6 @@ def home(env: dict[str, str]) -> Path:
     return Path(env["HOME"])
 
 
-def fake_akapen(env: dict[str, str]) -> str:
-    return str(Path(env["PATH"].split(":")[0]) / "akapen")
-
-
 def claude_settings(env: dict[str, str]) -> Path:
     return home(env) / ".claude/settings.json"
 
@@ -93,7 +89,7 @@ def snapshot(directory: Path) -> dict[str, bytes]:
     }
 
 
-def test_install_claude_creates_settings_with_five_events_and_writes_the_doc(
+def test_install_claude_registers_the_bare_akapen_command_for_five_events_and_writes_the_doc(
     env: dict[str, str],
 ) -> None:
     # Arrange
@@ -106,10 +102,8 @@ def test_install_claude_creates_settings_with_five_events_and_writes_the_doc(
     assert result.returncode == 0, result.stderr
     settings = json.loads(settings_path.read_text(encoding="utf-8"))
     assert set(settings["hooks"]) == CLAUDE_EVENTS
-    assert commands(settings, "SessionStart") == [f"{fake_akapen(env)} notice"]
-    assert commands(settings, "UserPromptSubmit") == [
-        f"{fake_akapen(env)} hook prompt --doc {doc}"
-    ]
+    assert commands(settings, "SessionStart") == ["akapen notice"]
+    assert commands(settings, "UserPromptSubmit") == [f"akapen hook prompt --doc {doc}"]
     assert settings["hooks"]["PostToolUse"][0]["matcher"] == "Edit|Write"
     assert doc.read_text(encoding="utf-8") == expected_document()
 
@@ -195,9 +189,7 @@ def test_install_replaces_an_old_managed_handler_and_keeps_its_unmanaged_neighbo
     ]
     assert groups[0] == {"hooks": [unmanaged]}
     assert len(groups) == 2
-    assert groups[1]["hooks"][0]["command"].startswith(
-        f"{fake_akapen(env)} hook prompt"
-    )
+    assert groups[1]["hooks"][0]["command"].startswith("akapen hook prompt")
 
 
 @pytest.mark.parametrize(

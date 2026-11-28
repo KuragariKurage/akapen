@@ -22,6 +22,7 @@ Python 3.12 以上で動きます。実行時の依存はありません。
 `akapen install --agent claude` は、ルール文書を `~/.claude/rules/ja-banned-words.md` に書き、`~/.claude/settings.json` に hook を登録します。
 `akapen install --agent codex` は、ルール文書を `~/.codex/AGENTS.md` の `<!-- akapen:begin -->` と `<!-- akapen:end -->` の間に書き、`~/.codex/hooks.json` に hook を登録します。
 どちらも、akapen 以外の hook と設定はそのまま残します。
+hook のコマンドには絶対パスを書かず、`akapen` とだけ書きます。Claude Code と Codex を起動するシェルの PATH に `akapen` が入っている必要があります（`uv tool install` なら `~/.local/bin`）。
 内容が変わったファイルは、更新前の内容を `.bak` に残します。
 `--dry-run` で変更の差分だけを表示し、`--settings` と `--doc` で書き込み先を変えられます。
 Codex で hook を使うには、`~/.codex/config.toml` に `[features]` の `hooks = true` が必要です。akapen はこのファイルを編集しないので、ないときは警告を見て自分で足してください。

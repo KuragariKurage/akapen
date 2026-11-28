@@ -14,6 +14,8 @@ from akapen.render import render
 from akapen.reports import atomic_write, reject_constant
 from akapen.templates import document_template
 
+# A bare name survives reinstalls; uvx would leave a cache path that later disappears.
+AKAPEN_COMMAND = "akapen"
 BLOCK_BEGIN = "<!-- akapen:begin -->"
 BLOCK_END = "<!-- akapen:end -->"
 MANAGED_BLOCK = re.compile(
@@ -59,11 +61,6 @@ def read_text(path: Path) -> str | None:
         return None
     except (OSError, UnicodeDecodeError) as error:
         raise InstallError(f"{path} を読めません: {error}") from error
-
-
-def akapen_executable() -> str:
-    found = shutil.which("akapen")
-    return str(Path(found).absolute()) if found else "akapen"
 
 
 def rendered_document(rules: Path) -> str:
@@ -113,7 +110,7 @@ def plan(agent: str, rules: Path, doc: Path, settings: Path) -> list[PlannedFile
     planned_doc = (
         document if agent == "claude" else with_managed_block(current_doc, document)
     )
-    managed = managed_groups(agent, akapen_executable(), str(doc))
+    managed = managed_groups(agent, AKAPEN_COMMAND, str(doc))
     return [
         PlannedFile(doc, current_doc, planned_doc),
         planned_settings(settings, managed),
