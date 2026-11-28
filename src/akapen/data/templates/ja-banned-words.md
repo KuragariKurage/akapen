@@ -121,5 +121,5 @@ Codex でも同じ hook が動く（入力のたび、ファイル編集、`gh` 
 ## 新しく指摘されたら
 
 ユーザーが語を指摘したら（「〜ってなんや」「ピンとこない」「キモい」など）、その場で書き直す。
-そのうえで、dotfiles の `dot_config/akapen/rules.toml` に、検出する例（`hits`）と検出しない例（`misses`）を付けたエントリーを 1 つ足し、`python3 dot_claude/scripts/ja_rules_render.py` を実行する。
+そのうえで、akapen のルールファイル（`rules.toml`）に、検出する例（`hits`）と検出しない例（`misses`）を付けたエントリーを 1 つ足し、`akapen check` と `akapen install` を実行する。
 このファイルの 2 つの表は TOML から生成するので、手で編集しない。

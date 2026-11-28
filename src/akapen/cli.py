@@ -24,6 +24,9 @@ def add_hook_parser(commands: argparse._SubParsersAction) -> None:
     hook = commands.add_parser("hook", help="run as a Claude Code or Codex hook")
     # Unknown modes print nothing instead of failing, so a misconfigured hook never blocks.
     hook.add_argument("mode", metavar="{" + ",".join(HOOK_MODES) + "}")
+    hook.add_argument(
+        "--doc", default=None, help="rule document named in reminders and reasons"
+    )
 
 
 def add_render_parser(commands: argparse._SubParsersAction) -> None:
@@ -33,6 +36,18 @@ def add_render_parser(commands: argparse._SubParsersAction) -> None:
     render.add_argument(
         "--check", action="store_true", help="fail if the Markdown is out of date"
     )
+
+
+def add_setup_parsers(commands: argparse._SubParsersAction) -> None:
+    init = commands.add_parser("init", help="copy the rules template")
+    init.add_argument("--force", action="store_true", help="overwrite an existing file")
+    check = commands.add_parser("check", help="run every rule's hits and misses")
+    check.add_argument("--rules", type=Path, default=None)
+    install = commands.add_parser("install", help="write the rule document and hooks")
+    install.add_argument("--agent", choices=("claude", "codex"), required=True)
+    install.add_argument("--dry-run", action="store_true")
+    install.add_argument("--settings", type=Path, default=None)
+    install.add_argument("--doc", type=Path, default=None)
 
 
 def add_weekly_parsers(commands: argparse._SubParsersAction) -> None:
@@ -58,6 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     add_hook_parser(commands)
     add_render_parser(commands)
+    add_setup_parsers(commands)
     add_weekly_parsers(commands)
     return parser
 
@@ -100,7 +116,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "hook":
         from akapen.hook import run
 
-        return run(args.mode, sys.stdin)
+        return run(args.mode, sys.stdin, args.doc)
+    if args.command == "init":
+        from akapen.initialize import init_rules
+
+        return init_rules(rules_path(), args.force)
+    if args.command == "check":
+        from akapen.check import check_rules
+
+        return check_rules(args.rules or rules_path())
+    if args.command == "install":
+        from akapen.install import install
+
+        return install(args.agent, rules_path(), args.doc, args.settings, args.dry_run)
     if args.command == "render":
         from akapen.render import render_file
 

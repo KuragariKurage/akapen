@@ -15,13 +15,14 @@ from urllib.request import ProxyHandler, Request, build_opener
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-TEMPLATE_RULES = REPO / "templates/rules.toml"
-TEMPLATE_MARKDOWN = REPO / "templates/ja-banned-words.md"
+TEMPLATE_RULES = REPO / "src/akapen/data/templates/rules.toml"
+TEMPLATE_MARKDOWN = REPO / "src/akapen/data/templates/ja-banned-words.md"
 AKAPEN = (sys.executable, "-m", "akapen")
 NOW = "2026-11-27T17:00:00+09:00"
 RECENT = "2026-11-24T08:00:00Z"
 OLDER = "2026-11-17T08:00:00Z"
 DAY = "2026-11-27"
+RUN = "2026-11-27T170000"
 STATE = "AKAPEN_STATE_DIR"
 CLAUDE = "AKAPEN_CLAUDE_PROJECTS"
 CODEX = "AKAPEN_CODEX_SESSIONS"
@@ -35,10 +36,10 @@ CANDIDATES_NOTICE = (
     "akapen review で選別ページを開いてください。"
 )
 FAILURE_NOTICE = (
-    "金曜の言葉のスキャンが失敗しました（{path}）。"
+    "言葉の週次スキャンが失敗しました（{path}）。"
     "最初の返答でユーザーに一言知らせてください。"
-    "ログインが切れているときは ja-words-review スキルの"
-    "「無人実行のログイン」の手順を案内してください。"
+    "ログインが切れているときは akapen-review スキルの"
+    "references/scheduling.md にある「無人実行のログイン」の手順を案内してください。"
 )
 
 
@@ -68,10 +69,14 @@ def reports_of(env: dict[str, str]) -> Path:
 
 
 def run_hook(
-    mode: str, stdin: str, rules: Path, session_dir: Path | None = None
+    mode: str,
+    stdin: str,
+    rules: Path,
+    session_dir: Path | None = None,
+    doc: str | None = None,
 ) -> str:
     result = subprocess.run(
-        [*AKAPEN, "hook", mode],
+        [*AKAPEN, "hook", mode, *(("--doc", doc) if doc else ())],
         input=stdin,
         capture_output=True,
         check=False,
@@ -157,7 +162,8 @@ def scan(env: dict[str, str], *args: str) -> dict:
     result = invoke(env, "scan", *args)
     assert result.returncode == 0, result.stderr
     path = Path(result.stdout.strip())
-    assert path == reports_of(env) / DAY / "input.json"
+    assert path.parent.parent == reports_of(env) and path.name == "input.json"
+    assert path.parent.name.startswith(RUN)
     return read_json(path)
 
 

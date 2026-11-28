@@ -1,5 +1,5 @@
 # Japanese banned words and writing usages.
-# Edit here, then regenerate the Markdown tables with ja_rules_render.py.
+# Edit here, then run `akapen check` and `akapen install` to refresh the rule documents.
 
 [[word]]
 label = "確かめる、確かめ"

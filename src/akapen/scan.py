@@ -17,6 +17,21 @@ from akapen.reports import (
 )
 from akapen.transcripts import parse_time, scan_transcripts
 
+RUN_DIRECTORY_FORMAT = "%Y-%m-%dT%H%M%S"
+
+
+def new_run_directory(reports: Path, now: datetime) -> Path:
+    name = now.strftime(RUN_DIRECTORY_FORMAT)
+    suffix = 1
+    while True:
+        directory = reports / (name if suffix == 1 else f"{name}-{suffix}")
+        try:
+            directory.mkdir()
+        except FileExistsError:
+            suffix += 1
+            continue
+        return directory
+
 
 def scan_or_run(args: argparse.Namespace, reports: Path) -> int:
     now = args.now or datetime.now().astimezone()
@@ -26,8 +41,7 @@ def scan_or_run(args: argparse.Namespace, reports: Path) -> int:
     since = args.since or (
         parse_time(last_run) if last_run is not None else now - timedelta(days=7)
     )
-    directory = reports / now.date().isoformat()
-    directory.mkdir(exist_ok=True)
+    directory = new_run_directory(reports, now)
     data = scan_transcripts(since, now)
     input_path = directory / "input.json"
     write_json(input_path, data)
@@ -100,10 +114,10 @@ def last_error_notice(reports: Path) -> str:
     except ValueError:
         return ""
     return (
-        f"金曜の言葉のスキャンが失敗しました（{path}）。"
+        f"言葉の週次スキャンが失敗しました（{path}）。"
         "最初の返答でユーザーに一言知らせてください。"
-        "ログインが切れているときは ja-words-review スキルの"
-        "「無人実行のログイン」の手順を案内してください。"
+        "ログインが切れているときは akapen-review スキルの"
+        "references/scheduling.md にある「無人実行のログイン」の手順を案内してください。"
     )
 
 
