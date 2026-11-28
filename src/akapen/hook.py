@@ -24,6 +24,8 @@ MESSAGE_HEADER = (
     "禁止語が含まれています。各行の → の後にある言い換えに従って書き直してください。"
 )
 PROMPT_HEADER = "日本語で書くときは次の語を使わない: "
+DOC_PROMPT_HEADER = "日本語で書くときは次の語を使わない（言い換えは {doc} の表）: "
+DOC_MESSAGE_FOOTER = "言い換えの一覧は {doc} にあります。"
 USAGE_PROMPT_HEADER = "次の書き方をしない: "
 PREVIOUS_HITS_HEADER = (
     "前回の返答で次の語を使った。前の返答は言い直さず、今回から使わない: "
@@ -183,7 +185,7 @@ def suggestions(rule_set: RuleSet) -> dict[str, str]:
     return {entry.label: entry.suggestion for entry in rule_set.all}
 
 
-def format_reason(hits: list[Hit], rule_set: RuleSet) -> str:
+def format_reason(hits: list[Hit], rule_set: RuleSet, doc: str | None) -> str:
     suggestion_for = suggestions(rule_set)
     lines = [MESSAGE_HEADER]
     for hit in hits:
@@ -191,6 +193,8 @@ def format_reason(hits: list[Hit], rule_set: RuleSet) -> str:
         if suggestion := suggestion_for.get(hit.label):
             detail += f" → {suggestion}"
         lines.append(detail)
+    if doc:
+        lines.append(DOC_MESSAGE_FOOTER.format(doc=doc))
     return "\n".join(lines)
 
 
@@ -297,9 +301,10 @@ def reminder_words(rules: tuple[Rule, ...]) -> str:
 
 
 def prompt_output(
-    payload: dict[str, object], rule_set: RuleSet
+    payload: dict[str, object], rule_set: RuleSet, doc: str | None
 ) -> dict[str, dict[str, str]]:
-    context = PROMPT_HEADER + reminder_words(rule_set.words)
+    header = DOC_PROMPT_HEADER.format(doc=doc) if doc else PROMPT_HEADER
+    context = header + reminder_words(rule_set.words)
     if usage_labels := [entry.label for entry in rule_set.usages]:
         context += "\n" + USAGE_PROMPT_HEADER + " / ".join(usage_labels)
     if record := session_hits(payload, rule_set):
@@ -323,15 +328,17 @@ def reject_invalid_constant(value: str) -> NoReturn:
     raise ValueError(value)
 
 
-def hook_output(mode: str, payload: dict[str, object], rule_set: RuleSet) -> object:
+def hook_output(
+    mode: str, payload: dict[str, object], rule_set: RuleSet, doc: str | None = None
+) -> object:
     if mode == "prompt":
-        return prompt_output(payload, rule_set)
+        return prompt_output(payload, rule_set, doc)
     if not (hits := collect_hits(mode, payload, rule_set)):
         return None
     if mode == "stop":
         session_hits(payload, rule_set, hits)
         return None
-    reason = format_reason(hits, rule_set)
+    reason = format_reason(hits, rule_set, doc)
     if mode == "pre-tool":
         return {
             "hookSpecificOutput": {
@@ -343,14 +350,14 @@ def hook_output(mode: str, payload: dict[str, object], rule_set: RuleSet) -> obj
     return {"decision": "block", "reason": reason}
 
 
-def run(mode: str, stdin: TextIO) -> int:
+def run(mode: str, stdin: TextIO, doc: str | None = None) -> int:
     # A failing hook must never block the agent, so every error ends silently.
     try:
         rule_set = load_rules()
         payload = json.load(stdin, parse_constant=reject_invalid_constant)
         if not isinstance(payload, dict):
             return 0
-        output = hook_output(mode, payload, rule_set)
+        output = hook_output(mode, payload, rule_set, doc)
         if output is not None:
             print(json.dumps(output))
     except (OSError, ValueError, RuntimeError, RulesError):

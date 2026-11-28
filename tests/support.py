@@ -68,10 +68,14 @@ def reports_of(env: dict[str, str]) -> Path:
 
 
 def run_hook(
-    mode: str, stdin: str, rules: Path, session_dir: Path | None = None
+    mode: str,
+    stdin: str,
+    rules: Path,
+    session_dir: Path | None = None,
+    doc: str | None = None,
 ) -> str:
     result = subprocess.run(
-        [*AKAPEN, "hook", mode],
+        [*AKAPEN, "hook", mode, *(("--doc", doc) if doc else ())],
         input=stdin,
         capture_output=True,
         check=False,
