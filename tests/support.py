@@ -36,10 +36,10 @@ CANDIDATES_NOTICE = (
     "akapen review で選別ページを開いてください。"
 )
 FAILURE_NOTICE = (
-    "金曜の言葉のスキャンが失敗しました（{path}）。"
+    "言葉の週次スキャンが失敗しました（{path}）。"
     "最初の返答でユーザーに一言知らせてください。"
-    "ログインが切れているときは ja-words-review スキルの"
-    "「無人実行のログイン」の手順を案内してください。"
+    "ログインが切れているときは akapen-review スキルの"
+    "references/scheduling.md にある「無人実行のログイン」の手順を案内してください。"
 )
 
 
