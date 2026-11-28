@@ -104,26 +104,30 @@ def parse_time(value: str) -> datetime:
     return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
 
 
-def banned_labels() -> tuple[list[str], list[str]]:
-    hook = env_path("JA_WORDS_HOOK", Path.home() / ".claude/hooks/ja-banned-words.py")
-    spec = importlib.util.spec_from_file_location("_ja_words_hook", hook)
+def load_rules_module() -> Any:
+    loader = env_path("JA_RULES_LOADER", Path.home() / ".claude/hooks/ja_rules.py")
+    spec = importlib.util.spec_from_file_location("_ja_rules_loader", loader)
     if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot import banned words hook at {hook}")
+        raise ImportError(f"Cannot import banned rules loader at {loader}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     previous = sys.dont_write_bytecode
     try:
         sys.dont_write_bytecode = True
         spec.loader.exec_module(module)
-        words = module.reminder_words().split("、")
-        regex_usages = [entry.label for entry in getattr(module, "USAGE_RULES", ())]
-        load_tables = getattr(module, "load_suggestion_tables", None)
-        tables = load_tables() if load_tables else None
-        usages = list(dict.fromkeys([*regex_usages, *(tables[1] if tables else {})]))
-        return words, usages
+        return module
     finally:
         sys.dont_write_bytecode = previous
         del sys.modules[spec.name]
+
+
+def banned_labels() -> tuple[list[str], list[str]]:
+    module = load_rules_module()
+    rule_set = module.load_rules()
+    words = (
+        word for entry in rule_set.words for word in module.label_words(entry.label)
+    )
+    return list(dict.fromkeys(words)), [entry.label for entry in rule_set.usages]
 
 
 def text_blocks(content: object, block_type: str) -> str:

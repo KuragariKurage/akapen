@@ -51,8 +51,8 @@ def isolated_env(tmp_path: Path) -> dict[str, str]:
         REPORT: str(tmp_path / "reports"),
         CLAUDE: str(tmp_path / "projects"),
         CODEX: str(tmp_path / "sessions"),
-        "JA_WORDS_HOOK": str(SCRIPTS.parent / "hooks/ja-banned-words.py"),
-        "JA_BANNED_WORDS_RULE": str(SCRIPTS.parent / "rules/ja-banned-words.md"),
+        "JA_RULES_LOADER": str(SCRIPTS.parent / "hooks/ja_rules.py"),
+        "AKAPEN_RULES": str(SCRIPTS.parents[1] / "dot_config/akapen/rules.toml"),
         "JA_WORDS_SECURITY_BIN": str(fake_security(tmp_path, status=44)),
         "USER": "weekly-test-user",
     }

@@ -267,19 +267,20 @@ def test_sample_removes_nonprose_and_prioritizes_newer_japanese_within_budget(
     assert len(newest) + len(fill) <= sum(map(len, sample)) <= 120_000
 
 
-def test_scan_uses_the_hook_reminders_as_its_banned_list(
+def test_scan_uses_the_rules_file_words_as_its_banned_list(
     env: dict[str, str], tmp_path: Path
 ) -> None:
     # Arrange
-    hook = tmp_path / "hook.py"
-    hook.write_text(
-        'def reminder_words() -> str:\n    return "版、終端、検証用の語"\n',
+    rules = tmp_path / "rules.toml"
+    rules.write_text(
+        '[[word]]\nlabel = "版、終端"\nsuggestion = "バージョン"\n\n'
+        '[[word]]\nlabel = "検証用の語"\nsuggestion = "別の語"\n',
         encoding="utf-8",
     )
 
     # Act
     deployed_shape = scan(env)["banned"]
-    overridden = scan({**env, "JA_WORDS_HOOK": str(hook)})["banned"]
+    overridden = scan({**env, "AKAPEN_RULES": str(rules)})["banned"]
 
     # Assert
     assert {"版", "終端"} <= set(deployed_shape)

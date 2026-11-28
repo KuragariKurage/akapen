@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from ja_words_weekly import banned_labels
 from ja_words_weekly_test_support import (
     CLAUDE,
     blocks,
@@ -27,16 +28,33 @@ def env(tmp_path: Path) -> dict[str, str]:
     return isolated_env(tmp_path)
 
 
-@pytest.fixture
-def usage_hook(env: dict[str, str], tmp_path: Path) -> dict[str, str]:
-    hook = tmp_path / "hook.py"
-    hook.write_text(
-        "from types import SimpleNamespace\n"
-        f"USAGE_RULES = (SimpleNamespace(label={BANNED_USAGE!r}),)\n"
-        'def reminder_words() -> str:\n    return "検証用の語"\n',
+def write_rules(path: Path) -> Path:
+    path.write_text(
+        '[[word]]\nlabel = "検証用の語（例の意味）"\nsuggestion = "別の語"\n\n'
+        f'[[usage]]\nlabel = "{BANNED_USAGE}"\nsuggestion = "名詞句にします。"\n',
         encoding="utf-8",
     )
-    return {**env, "JA_WORDS_HOOK": str(hook)}
+    return path
+
+
+@pytest.fixture
+def usage_hook(env: dict[str, str], tmp_path: Path) -> dict[str, str]:
+    return {**env, "AKAPEN_RULES": str(write_rules(tmp_path / "rules.toml"))}
+
+
+def test_banned_labels_returns_the_word_and_the_pattern_less_usage_from_the_rules_file(
+    env: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    monkeypatch.setenv("JA_RULES_LOADER", env["JA_RULES_LOADER"])
+    monkeypatch.setenv("AKAPEN_RULES", str(write_rules(tmp_path / "rules.toml")))
+
+    # Act
+    words, usages = banned_labels()
+
+    # Assert
+    assert words == ["検証用の語"]
+    assert usages == [BANNED_USAGE]
 
 
 def test_scan_reports_configured_usage_labels(

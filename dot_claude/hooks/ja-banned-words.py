@@ -1,4 +1,5 @@
 import fcntl
+import importlib.util
 import json
 import os
 import re
@@ -8,14 +9,27 @@ import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import NoReturn
 
 
-@dataclass(frozen=True)
-class Rule:
-    label: str
-    pattern: re.Pattern[str]
-    excludes: tuple[str, ...] = ()
+def load_sibling(name: str) -> ModuleType:
+    if (loaded := sys.modules.get(name)) is not None:
+        return loaded
+    spec = importlib.util.spec_from_file_location(
+        name, Path(__file__).resolve().with_name(f"{name}.py")
+    )
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load {name}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+ja_rules = load_sibling("ja_rules")
+Rule = ja_rules.Rule
+RuleSet = ja_rules.RuleSet
 
 
 @dataclass(frozen=True)
@@ -26,152 +40,21 @@ class Hit:
     excerpt: str
 
 
-def rule(label: str, pattern: str, *excludes: str) -> Rule:
-    return Rule(label, re.compile(pattern), excludes)
+def load_rule_set() -> RuleSet | None:
+    try:
+        return ja_rules.load_rules()
+    except ja_rules.RulesError:
+        return None
 
 
-STANDALONE_UNIT_LABEL = "単位（単独の名詞として）"
-RULES = (
-    rule("確かめる、確かめ", r"確かめ"),
-    rule("版", r"版", "出版", "版権", "版画", "版元", "図版", "版下"),
-    rule("写し、写す", r"写[しすさせ]"),
-    rule("白リスト、黒リスト", r"[白黒]リスト"),
-    rule("登録簿、台帳", r"登録簿|台帳"),
-    rule("入口、入り口", r"入り?口"),
-    rule("受け口", r"受け口"),
-    rule("関所", r"関所"),
-    rule("網、安全網", r"網", "網羅", "網膜", "網戸"),
-    rule("床", r"床", "臨床", "起床", "病床", "温床", "床屋"),
-    rule("孤児", r"孤児"),
-    rule("辞書（対応表や dict の意味）", r"辞書"),
-    rule("生きた（経路、画面など）", r"生きた"),
-    rule("手番", r"手番"),
-    rule(STANDALONE_UNIT_LABEL, r"単位"),
-    rule("連鎖", r"連鎖"),
-    rule(
-        "落ちる、落ち",
-        r"落ち",
-        "落ち着",
-        "落ち込",
-        "落ち度",
-        "落ち合",
-        "抜け落ち",
-        "腑に落ち",
-    ),
-    rule(
-        "当てる（変更や修正を）",
-        r"当て(?:る|た|て|ます|まし|ませ|られ|ない|ず)",
-        "割り当て",
-        "割当て",
-        "手当て",
-        "目当て",
-        "引き当て",
-        "探り当て",
-        "言い当て",
-        "押し当て",
-    ),
-    rule("載せる", r"載せ"),
-    rule(
-        "印、目印、札",
-        r"印|札",
-        "矢印",
-        "印刷",
-        "印象",
-        "調印",
-        "刻印",
-        "封印",
-        "押印",
-        "認印",
-        "実印",
-        "印鑑",
-        "消印",
-        "印字",
-        "名札",
-        "入札",
-        "改札",
-        "円札",
-        "お札",
-    ),
-    rule("見張り、見張る", r"見張"),
-    rule("収集器、判定器、検査器", r"(?:収集|判定|検査|検出|照合|生成|整形)器"),
-    rule("継ぎ目", r"継ぎ目"),
-    rule("雛形", r"雛形|雛型|ひな形|ひな型"),
-    rule("走らせる", r"走らせ"),
-    rule("拾う", r"拾[うわいえっお]"),
-    rule("効く", r"効[くかきけいこ]", "有効", "無効", "失効", "発効", "奏効", "時効"),
-    rule("試し打ち", r"試し打ち"),
-    rule("一手、次の一手、打ち手", r"一手|打ち手", "一手間", "一手に"),
-    rule("合図", r"合図"),
-    rule("残骸", r"残骸"),
-    rule("控え（コピーの意味）", r"控え(?=[はをにがのもと、。]|$)"),
-    rule(
-        "段（手順やステップの意味）",
-        r"(?:(?<![㐀-鿿豈-﫿々])|(?<=[一二三四五六七八九十何]))"
-        r"段(?=目|$|[^㐀-鿿豈-﫿々ァ-ヶー])",
-        "一段と",
-    ),
-    rule("片方", r"片方"),
-    rule("部品（システムの構成要素の意味）", r"部品"),
-    rule("終端（イベントやストリームの最後の意味）", r"終端", "終端記号", "終端抵抗"),
-    rule(
-        "通し（最初から最後までの確認の意味）",
-        r"(?<![見素目])通し(?=で|は|テスト|の(?:確認|テスト|検証|動作|流れ))",
-    ),
-    rule(
-        "表（データベースのテーブルの意味）",
-        r"(?:DB|データベース|監査|専用|管理|中間|一時|集計)の表|表を正に",
-    ),
-    rule(
-        "鍵（資格情報や認証情報の意味）",
-        r"鍵",
-        "公開鍵",
-        "秘密鍵",
-        "暗号鍵",
-        "共通鍵",
-        "鍵ペア",
-        "鍵長",
-        "鍵になる",
-        "鍵を握",
-        "鍵となる",
-    ),
-    rule("警報", r"警報"),
-    rule("向き先", r"向き先"),
-    rule("突き合わせ", r"突き合わ"),
-    rule("置き場、置き場所", r"置き場"),
-    rule("穴（抜けや欠陥の意味）", r"穴", "落とし穴", "穴埋め", "抜け穴"),
-    rule("仕込む、仕込み", r"仕込"),
-    rule("巻き戻す、巻き戻し", r"巻き戻"),
-    rule("素の（拡張や加工のないものの意味）", r"(?<![㐀-鿿豈-﫿々])素の"),
-    rule("道具", r"道具"),
-    rule("通りすがり", r"通りすがり"),
-    rule("閉じ込める", r"閉じ込"),
-)
-USAGE_RULES: tuple[Rule, ...] = (
-    rule("太字ラベルの箇条書き", r"^\s*(?:[-*+]|\d+\.)\s+\*\*[^*\n]+\*\*\s*[:：]"),
-    rule(
-        "「形」でぼかす",
-        r"(?:という|[うくぐすつぬぶむる]|た|だ)形(?:で|に|です|にな|を取)",
-    ),
-    rule(
-        "見出しに文や説明を続ける",
-        r"^#{1,6}\s+(?:[^\n（(]*[:：]\s*\S|[^\n（(]*、)",
-    ),
-    rule(
-        "範囲をぼかす「まわり」",
-        r"(?:(?<=[ァ-ヶー㐀-鿿A-Za-z0-9])|(?<=[ァ-ヶー㐀-鿿A-Za-z0-9] ))(?:まわり|周り)",
-    ),
-    rule("決まり文句の書き出し", r"^\s*(?:1 ?点|一点|ひとつ|一つ)、"),
-    rule("太字の行を見出しにする", r"^\s*\*\*[^*\n]+\*\*[:：]?\s*$"),
-    rule(
-        "文全体を太字にする",
-        r"(?:^|(?<=[\s、。（(「『:：]))\*\*(?=\S)[^*\n]+[。！？]\*\*",
-    ),
-    rule("「次のとおりです」の予告", r"(?:次|以下)の(?:とおり|通り)(?:です|でした|。)"),
-)
-SUGGESTION_TABLES = (
-    ("書かない語", "意味に合わせた書き方"),
-    ("しない書き方", "代わりの書き方"),
-)
+def with_pattern(rules: tuple[Rule, ...]) -> tuple[Rule, ...]:
+    return tuple(entry for entry in rules if entry.pattern is not None)
+
+
+RULE_SET = load_rule_set()
+RULES = with_pattern(RULE_SET.words) if RULE_SET else ()
+USAGE_RULES = with_pattern(RULE_SET.usages) if RULE_SET else ()
+STANDALONE_NOUN = "standalone-noun"
 MEASUREMENT_PREFIXES = (
     "計測の",
     "時間の",
@@ -217,8 +100,6 @@ NON_NEWLINE = re.compile(r"[^\n]")
 VISIBLE_TEXT = re.compile(r"[^\x00]+")
 PUBLISH_COMMAND = re.compile(r"\bgh\s+(pr|issue)\s+(create|edit|comment)\b")
 EXCERPT_LENGTH = 40
-LABEL_LIMIT = 40
-SUGGESTION_LIMIT = 120
 POST_EDIT_FIELDS = {"Write": "content", "Edit": "new_string"}
 PATCH_FILE_HEADERS = {"*** Add File", "*** Update File", "*** Delete File"}
 DOCUMENT_SUFFIXES = {".md", ".mdx", ".markdown", ".txt", ".html", ".htm"}
@@ -340,7 +221,7 @@ def is_excluded(rule_entry: Rule, line: str, start: int, end: int) -> bool:
         line.find(word, max(0, start - len(word) + 1), end + len(word) - 1) >= 0
         for word in rule_entry.excludes
     ) or (
-        rule_entry.label == STANDALONE_UNIT_LABEL
+        rule_entry.filter == STANDALONE_NOUN
         and (
             follows_compound_prefix(line, start)
             or line.endswith(MEASUREMENT_PREFIXES, 0, start)
@@ -382,67 +263,6 @@ def find_hits(
         )
         for hit in line_hits(line, visible, number, active_rules)
     ]
-
-
-def table_cells(line: str) -> list[str]:
-    row = line.strip()
-    if not row.startswith("|") or not row.endswith("|"):
-        return []
-    return [cell.strip() for cell in re.split(r"(?<!\\)\|", row[1:-1])]
-
-
-def table_suggestions(lines: Iterator[str]) -> dict[str, str]:
-    separator = table_cells(next(lines, ""))
-    if len(separator) != 2 or any(
-        not re.fullmatch(r":?-+:?", cell) for cell in separator
-    ):
-        raise ValueError("Invalid suggestion table separator")
-
-    suggestions = {}
-    for line in lines:
-        cells = table_cells(line)
-        if not cells:
-            break
-        if len(cells) != 2 or not all(cells) or cells[0] in suggestions:
-            raise ValueError("Invalid suggestion table row")
-        label, suggestion = cells
-        # Rows reach every prompt, so a runaway row is cut instead of passed on whole.
-        suggestions[label[:LABEL_LIMIT]] = suggestion.replace(r"\|", "|")[
-            :SUGGESTION_LIMIT
-        ]
-    return suggestions
-
-
-def load_suggestion_tables(
-    rule_path: Path | None = None,
-) -> tuple[dict[str, str], dict[str, str]] | None:
-    try:
-        path = rule_path or Path(
-            os.environ.get("JA_BANNED_WORDS_RULE")
-            or Path.home() / ".claude/rules/ja-banned-words.md"
-        )
-        path = path.expanduser()
-        if not path.is_file():
-            return None
-        lines = iter(path.read_text(encoding="utf-8").splitlines())
-    except (OSError, ValueError, RuntimeError):
-        return None
-
-    tables = {header: {} for header in SUGGESTION_TABLES}
-    try:
-        for line in lines:
-            header = tuple(table_cells(line))
-            if header in tables:
-                tables[header].update(table_suggestions(lines))
-    except ValueError:
-        return {}, {}
-    word_header, usage_header = SUGGESTION_TABLES
-    return tables[word_header], tables[usage_header]
-
-
-def load_suggestions(rule_path: Path | None = None) -> dict[str, str]:
-    words, usages = load_suggestion_tables(rule_path) or ({}, {})
-    return words | usages
 
 
 def is_document_path(file_path: str) -> bool:
@@ -573,13 +393,8 @@ def stop_text(payload: dict[str, object]) -> str:
     return "\n".join(messages or ())
 
 
-def collect_hits(
-    mode: str,
-    payload: dict[str, object],
-    *,
-    rules: tuple[Rule, ...] = RULES,
-    usage_rules: tuple[Rule, ...] = USAGE_RULES,
-) -> list[Hit]:
+def collect_hits(mode: str, payload: dict[str, object], rule_set: RuleSet) -> list[Hit]:
+    rules, usage_rules = with_pattern(rule_set.words), with_pattern(rule_set.usages)
     if mode == "stop":
         return find_hits(stop_text(payload), rules=rules, usage_rules=usage_rules)
 
@@ -599,12 +414,16 @@ def collect_hits(
     ]
 
 
-def format_reason(hits: list[Hit]) -> str:
-    suggestions = load_suggestions()
+def suggestions(rule_set: RuleSet) -> dict[str, str]:
+    return {entry.label: entry.suggestion for entry in rule_set.all}
+
+
+def format_reason(hits: list[Hit], rule_set: RuleSet) -> str:
+    suggestion_for = suggestions(rule_set)
     lines = [MESSAGE_HEADER]
     for hit in hits:
         detail = f"- 「{hit.matched}」 L{hit.line}: {hit.excerpt}"
-        if suggestion := suggestions.get(hit.label):
+        if suggestion := suggestion_for.get(hit.label):
             detail += f" → {suggestion}"
         lines.append(detail)
     return "\n".join(lines)
@@ -675,17 +494,17 @@ def consume_session_hits(
 
 
 def session_hits(
-    payload: dict[str, object],
-    hits: list[Hit] | None = None,
-    *,
-    rules: tuple[Rule, ...] = RULES,
-    usage_rules: tuple[Rule, ...] = USAGE_RULES,
+    payload: dict[str, object], rule_set: RuleSet, hits: list[Hit] | None = None
 ) -> dict[str, str]:
     sid = payload.get("session_id")
     if not isinstance(sid, str) or not sid:
         return {}
-    patterns = {entry.label: entry.pattern for entry in rules}
-    usage_labels = {entry.label for entry in usage_rules}
+    patterns = {
+        entry.label: entry.pattern
+        for entry in rule_set.words
+        if entry.pattern is not None
+    }
+    usage_labels = {entry.label for entry in rule_set.usages}
     try:
         path = session_record_path(sid)
         if hits is not None:
@@ -711,34 +530,22 @@ def session_hits(
     return {}
 
 
-def reminder_words(rules: tuple[Rule, ...] = RULES) -> str:
-    words = (
-        part.strip().removeprefix("〜")
-        for entry in rules
-        for part in re.sub(r"（[^）]*）", "", entry.label).split("、")
-    )
+def reminder_words(rules: tuple[Rule, ...]) -> str:
+    words = (word for entry in rules for word in ja_rules.label_words(entry.label))
     return "、".join(dict.fromkeys(words))
 
 
 def prompt_output(
-    payload: dict[str, object],
-    *,
-    rules: tuple[Rule, ...] = RULES,
-    usage_rules: tuple[Rule, ...] = USAGE_RULES,
+    payload: dict[str, object], rule_set: RuleSet
 ) -> dict[str, dict[str, str]]:
-    context = PROMPT_HEADER + reminder_words(rules)
-    tables = load_suggestion_tables()
-    words, usages = tables or ({}, {})
-    usage_labels = (
-        list(usages) if tables is not None else [rule.label for rule in usage_rules]
-    )
-    if usage_labels:
+    context = PROMPT_HEADER + reminder_words(rule_set.words)
+    if usage_labels := [entry.label for entry in rule_set.usages]:
         context += "\n" + USAGE_PROMPT_HEADER + " / ".join(usage_labels)
-    if record := session_hits(payload, rules=rules, usage_rules=usage_rules):
-        suggestions = words | usages
+    if record := session_hits(payload, rule_set):
+        suggestion_for = suggestions(rule_set)
         details = (
             f"`{word}` → {suggestion}"
-            if (suggestion := suggestions.get(label))
+            if (suggestion := suggestion_for.get(label))
             else f"`{word}`"
             for word, label in record.items()
         )
@@ -755,12 +562,8 @@ def reject_invalid_constant(value: str) -> NoReturn:
     raise ValueError(value)
 
 
-def main(
-    *,
-    rules: tuple[Rule, ...] = RULES,
-    usage_rules: tuple[Rule, ...] = USAGE_RULES,
-) -> int:
-    if len(sys.argv) != 2:
+def main(rule_set: RuleSet | None = RULE_SET) -> int:
+    if len(sys.argv) != 2 or rule_set is None:
         return 0
     mode = sys.argv[1]
     try:
@@ -768,18 +571,14 @@ def main(
         if not isinstance(payload, dict):
             return 0
         if mode == "prompt":
-            print(
-                json.dumps(prompt_output(payload, rules=rules, usage_rules=usage_rules))
-            )
+            print(json.dumps(prompt_output(payload, rule_set)))
             return 0
-        if not (
-            hits := collect_hits(mode, payload, rules=rules, usage_rules=usage_rules)
-        ):
+        if not (hits := collect_hits(mode, payload, rule_set)):
             return 0
         if mode == "stop":
-            session_hits(payload, hits, rules=rules, usage_rules=usage_rules)
+            session_hits(payload, rule_set, hits)
             return 0
-        reason = format_reason(hits)
+        reason = format_reason(hits, rule_set)
         if mode == "pre-tool":
             output = {
                 "hookSpecificOutput": {

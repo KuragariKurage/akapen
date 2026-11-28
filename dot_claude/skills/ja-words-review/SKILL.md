@@ -33,29 +33,33 @@ URL は標準出力に出るので、ブラウザが開かなかったときは�
 dotfiles のリポジトリで、`codex-delegation.md` の手順どおりに main を pull し、`wt switch --create feature/ja-banned-words-<語のローマ字>` で worktree を作る。
 変更は 1 語あたり数行なので、Codex に出さず Claude が直接編集してよい。
 
-語ごとに次の 3 か所を直す。
+語ごとに、`dot_config/akapen/rules.toml` の `[[word]]` の最後にエントリーを 1 つ足す。
+ルールを定義する場所はこの TOML だけで、hook とルールの表はここから読み込むか生成する。
 
-- `dot_claude/rules/ja-banned-words.md` の表の最後に 1 行足す。1 列目は語で、意味を限定するときは全角括弧で添える（`部品（システムの構成要素の意味）`）。2 列目は `suggestion` をもとに、意味に合わせた書き方を並べる
-- `dot_claude/hooks/ja-banned-words.py` の `RULES` の最後に `rule(<1 列目と同じ文字列>, <正規表現>, <対象外の語>...)` を足す
-- テストに、検出する例と検出しない例を足す。`test_ja_banned_words_matching.py` の検出例と対象外の例の一覧、`test_ja_banned_words.py` の一覧の末尾を確認しているテストの 2 か所
+- `label` は語で、意味を限定するときは全角括弧で添える（`部品（システムの構成要素の意味）`）
+- `suggestion` は候補の `suggestion` をもとに、意味に合わせた書き方を並べる
+- `pattern` は検出に使う正規表現。バックスラッシュを含むときは `'''...'''` で書く。普通の熟語は `excludes` に入れる
+- `hits` に検出する例文を 1 つ以上、`misses` に検出しない例文を入れる。テストはこの 2 つから自動で作られる
 
-`kind` が `"usage"` の候補（書き方）は、次のように直す。
+`kind` が `"usage"` の候補（書き方）は、`[[usage]]` の最後にエントリーを足す。
 
-- ルールの「書き方の表」の最後に 1 行足す。1 列目は候補の `word`（書き方の名前）、2 列目は `suggestion` をもとにした書き直し方
-- 正規表現で見分けられる書き方（見出しの形、行頭の決まった型、決まった言い回し）だけ、hook の `USAGE_RULES` に `rule(<1 列目と同じ文字列>, <正規表現>)` を足し、テストに検出する例と検出しない例を足す
-- 文脈を読まないと見分けられない書き方は、表に足すだけにする。入力のたびに渡す一覧には、表の書き方の名前も入る
+- `label` は候補の `word`（書き方の名前）、`suggestion` は候補の `suggestion` をもとにした書き直し方
+- 正規表現で見分けられる書き方（見出しの形、行頭の決まった型、決まった言い回し）だけ、`pattern` と `hits`、`misses` を書く
+- 文脈を読まないと見分けられない書き方は、`pattern` と `hits` を書かない。入力のたびに渡す一覧には、この書き方の名前も入る
+
+足したら `python3 dot_claude/scripts/ja_rules_render.py` を実行して、`dot_claude/rules/ja-banned-words.md` の表を作り直す。表は手で編集しない。
 
 正規表現を決める前に、過去の返答でその語がどう使われているかを数十件見る。
 普通の熟語（「版」に対する「出版」など）を対象外の語に入れ、検出例が禁止したい用法だけになるまで絞る。
 テストの例文やコミット、PR に、仕事のリポジトリ名、製品名、チケット番号を入れない。候補の `examples` は仕事の会話から抜いたものなので、そのまま使わず一般的な文に書き換える。
 
-`uv run --with pytest pytest dot_claude/scripts/test_ja_banned_words.py dot_claude/scripts/test_ja_banned_words_matching.py dot_claude/scripts/test_modify_codex_hooks.py -q` と ruff を通してから、コミットして PR を作る。
+`uv run --with pytest pytest dot_claude/scripts/test_ja_banned_words.py dot_claude/scripts/test_ja_banned_words_matching.py dot_claude/scripts/test_ja_rules.py dot_claude/scripts/test_modify_codex_hooks.py -q`、`python3 dot_claude/scripts/ja_rules_render.py --check`、ruff を通してから、コミットして PR を作る。
 PR の本文は `writing-pr-description` スキルに従う。マージは `gh pr merge <番号> --squash --delete-branch` をユーザーに渡す。
 
 ## 4. マージの後
 
 1. main を pull する。main にコミットしていない変更があるときは、その対象ファイルだけを stash してから進め、終わったら戻す。
-2. ユーザーが「apply」と言ってから、変わったファイルだけを `chezmoi apply` する。対象は通常、ルールの表、hook、2 つのテスト、`~/.codex/AGENTS.md` の 5 ファイル。
+2. ユーザーが「apply」と言ってから、変わったファイルだけを `chezmoi apply` する。対象は通常、`~/.config/akapen/rules.toml`、ルールの表、`~/.codex/AGENTS.md` の 3 ファイル。
 3. `python3 ~/.claude/scripts/ja_words_weekly.py mark-applied <id>...` で、反映した語の `status` を `"applied"` にする。
 
 ## 手で実行する

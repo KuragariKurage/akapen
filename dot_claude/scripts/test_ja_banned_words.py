@@ -1,7 +1,10 @@
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -9,6 +12,7 @@ import pytest
 
 CLAUDE_DIR = Path(__file__).resolve().parents[1]
 HOOK_PATH = CLAUDE_DIR / "hooks" / "ja-banned-words.py"
+RULES_PATH = CLAUDE_DIR.parent / "dot_config" / "akapen" / "rules.toml"
 SLACK_SEND = "mcp__plugin_slack_slack__slack_send_message"
 MESSAGE_HEADER = (
     "禁止語が含まれています（~/.claude/rules/ja-banned-words.md）。"
@@ -18,6 +22,44 @@ PROMPT_HEADER = "日本語で書くときは次の語を使わない（言い換
 PREVIOUS_HITS_HEADER = (
     "前回の返答で次の語を使った。前の返答は言い直さず、今回から使わない: "
 )
+
+
+SMALL_RULES = """
+[[word]]
+label = "版"
+pattern = "版"
+suggestion = "バージョン"
+hits = ["新版"]
+
+[[word]]
+label = "単位（単独の名詞として）"
+pattern = "単位"
+filter = "standalone-noun"
+suggestion = "まとまり、範囲、粒度"
+hits = ["判定の単位を変える"]
+
+[[word]]
+label = "関所"
+pattern = "関所"
+suggestion = "ゲート"
+hits = ["関所を設ける"]
+
+[[word]]
+label = "床"
+pattern = "床"
+suggestion = "下限"
+hits = ["スコアの床"]
+"""
+
+
+def real_rules(directory: Path) -> Path:
+    return Path(shutil.copyfile(RULES_PATH, directory / "rules.toml"))
+
+
+def small_rules(directory: Path) -> Path:
+    path = directory / "rules.toml"
+    path.write_text(SMALL_RULES, encoding="utf-8")
+    return path
 
 
 def run_hook(
@@ -32,7 +74,7 @@ def run_hook(
         encoding="utf-8",
         env={
             **os.environ,
-            "JA_BANNED_WORDS_RULE": str(rule_path),
+            "AKAPEN_RULES": str(rule_path),
             "JA_BANNED_WORDS_STATE_DIR": str(state_dir or rule_path.parent / "state"),
         },
         timeout=5,
@@ -107,44 +149,6 @@ def write_transcript(path: Path, *records: dict) -> dict:
 
 
 @pytest.mark.parametrize(
-    "text",
-    [
-        "単位は ms です",
-        "単位は（秒）",
-        "時間の単位",
-        "計測の単位を揃える",
-        "単位が px",
-        "単位に µm を使う",
-        "単位は (%)",
-        "単位はピクセルです",
-    ],
-)
-def test_ignores_measurement_units(tmp_path: Path, text: str) -> None:
-    # Arrange
-    payload = tool_payload("Write", file_path="guide.md", content=text)
-
-    # Act
-    output = send_payload("post-edit", payload, tmp_path / "rules.md")
-
-    # Assert
-    assert output is None
-
-
-@pytest.mark.parametrize("text", ["判定の単位を変える", "単位で比べる"])
-def test_reports_standalone_units_outside_measurements(
-    tmp_path: Path, text: str
-) -> None:
-    # Arrange
-    payload = tool_payload("Write", file_path="guide.md", content=text)
-
-    # Act
-    output = send_payload("post-edit", payload, tmp_path / "rules.md")
-
-    # Assert
-    assert "「単位」" in block_reason(output)
-
-
-@pytest.mark.parametrize(
     "text", ["「孤児」と書かず", "『版』", "「版数」", "「1234567版」", "「版『語』」"]
 )
 def test_ignores_short_japanese_quote_mentions(tmp_path: Path, text: str) -> None:
@@ -152,7 +156,7 @@ def test_ignores_short_japanese_quote_mentions(tmp_path: Path, text: str) -> Non
     payload = tool_payload("Write", file_path="guide.md", content=text)
 
     # Act
-    output = send_payload("post-edit", payload, tmp_path / "rules.md")
+    output = send_payload("post-edit", payload, real_rules(tmp_path))
 
     # Assert
     assert output is None
@@ -169,35 +173,10 @@ def test_reports_words_in_quotes_outside_the_short_same_line_limit(
     payload = tool_payload("Write", file_path="guide.md", content=text)
 
     # Act
-    output = send_payload("post-edit", payload, tmp_path / "rules.md")
+    output = send_payload("post-edit", payload, real_rules(tmp_path))
 
     # Assert
     assert f"「{match}」" in block_reason(output)
-
-
-@pytest.mark.parametrize("rule_content", [None, "Unparsable rules", "valid"])
-def test_reports_hits_with_suggestions_only_when_the_rule_table_is_available(
-    tmp_path: Path, rule_content: str | None
-) -> None:
-    # Arrange
-    rule_path = tmp_path / "rules.md"
-    if rule_content == "valid":
-        rule_content = "| 書かない語 | 意味に合わせた書き方 |\n| --- | --- |\n| 版 | リリース番号 |\n"
-    if rule_content is not None:
-        rule_path.write_text(rule_content, encoding="utf-8")
-
-    # Act
-    output = send_payload(
-        "post-edit",
-        tool_payload("Write", file_path="docs.md", content="新版"),
-        rule_path,
-    )
-
-    # Assert
-    expected = "- 「版」 L1: 新版"
-    if rule_content is not None and "| 版 |" in rule_content:
-        expected += " → リリース番号"
-    assert block_reason(output).splitlines() == [MESSAGE_HEADER, expected]
 
 
 def test_post_edit_blocks_a_markdown_write(tmp_path: Path) -> None:
@@ -205,7 +184,7 @@ def test_post_edit_blocks_a_markdown_write(tmp_path: Path) -> None:
     payload = tool_payload("Write", file_path="docs/guide.md", content="新版を出す")
 
     # Act
-    output = send_payload("post-edit", payload, tmp_path / "rules.md")
+    output = send_payload("post-edit", payload, real_rules(tmp_path))
 
     # Assert
     assert "「版」" in block_reason(output)
@@ -221,7 +200,7 @@ def test_post_edit_scans_the_edit_replacement(tmp_path: Path) -> None:
     )
 
     # Act
-    output = send_payload("post-edit", payload, tmp_path / "rules.md")
+    output = send_payload("post-edit", payload, real_rules(tmp_path))
 
     # Assert
     assert "「版」" in block_reason(output)
@@ -246,7 +225,7 @@ def test_post_edit_ignores_excluded_paths(tmp_path: Path, file_path: str) -> Non
     payload = tool_payload("Write", file_path=file_path, content="新版")
 
     # Act
-    output = send_payload("post-edit", payload, tmp_path / "rules.md")
+    output = send_payload("post-edit", payload, real_rules(tmp_path))
 
     # Assert
     assert output is None
@@ -271,7 +250,7 @@ def test_artifact_checks_only_published_document_content(
     payload = tool_payload("Artifact", file_path=str(artifact), **options)
 
     # Act
-    output = send_payload("pre-tool", payload, tmp_path / "rules.md")
+    output = send_payload("pre-tool", payload, real_rules(tmp_path))
 
     # Assert
     if blocked:
@@ -285,7 +264,7 @@ def test_pre_tool_ignores_an_unreadable_artifact(tmp_path: Path) -> None:
     payload = tool_payload("Artifact", file_path=str(tmp_path / "missing.html"))
 
     # Act
-    output = send_payload("pre-tool", payload, tmp_path / "rules.md")
+    output = send_payload("pre-tool", payload, real_rules(tmp_path))
 
     # Assert
     assert output is None
@@ -296,7 +275,7 @@ def test_pre_tool_denies_slack_messages_with_banned_words(tmp_path: Path) -> Non
     payload = tool_payload(SLACK_SEND, text="新版", blocks=[{"text": {"text": "関所"}}])
 
     # Act
-    output = send_payload("pre-tool", payload, tmp_path / "rules.md")
+    output = send_payload("pre-tool", payload, real_rules(tmp_path))
 
     # Assert
     assert [line.split(" L")[0] for line in denial_reason(output).splitlines()[1:]] == [
@@ -321,7 +300,7 @@ def test_bash_checks_only_github_publish_commands(
     payload = tool_payload("Bash", command=command)
 
     # Act
-    output = send_payload("pre-tool", payload, tmp_path / "rules.md")
+    output = send_payload("pre-tool", payload, real_rules(tmp_path))
 
     # Assert
     if blocked:
@@ -332,32 +311,27 @@ def test_bash_checks_only_github_publish_commands(
 
 @pytest.fixture
 def session_rule(tmp_path: Path) -> Path:
-    path = tmp_path / "rules.md"
-    path.write_text(
-        "| 書かない語 | 意味に合わせた書き方 |\n"
-        "| --- | --- |\n"
-        "| 版 | バージョン |\n"
-        "| 単位（単独の名詞として） | まとまり、範囲、粒度 |\n",
-        encoding="utf-8",
-    )
-    return path
+    return small_rules(tmp_path)
 
 
-def test_prompt_lists_the_words_even_without_session_history(
-    session_rule: Path,
-) -> None:
+def test_prompt_lists_the_words_even_without_session_history(tmp_path: Path) -> None:
     # Arrange
     payload: dict[str, object] = {}
 
     # Act
-    lines = prompt_lines(send_payload("prompt", payload, session_rule))
+    lines = prompt_lines(send_payload("prompt", payload, real_rules(tmp_path)))
 
     # Assert
     assert len(lines) == 1
     word_list = lines[0].removeprefix(PROMPT_HEADER)
     words = word_list.split("、")
-    assert words[:3] == ["確かめる", "確かめ", "版"]
-    assert "効く" in words and words[-2:] == ["通りすがり", "閉じ込める"]
+    labels = [entry["label"] for entry in tomllib.loads(RULES_PATH.read_text())["word"]]
+    expected = [
+        part.strip().removeprefix("〜")
+        for label in labels
+        for part in re.sub(r"（[^）]*）", "", label).split("、")
+    ]
+    assert words == list(dict.fromkeys(expected))
     assert not set("()（）〜").intersection(word_list)
     assert len(words) == len(set(words))
 
@@ -410,7 +384,7 @@ def test_prompt_lists_each_word_once_across_multiple_stops(session_rule: Path) -
 
     # Assert
     assert prompt_lines(prompted)[1:] == [
-        PREVIOUS_HITS_HEADER + "`版` → バージョン / `関所`"
+        PREVIOUS_HITS_HEADER + "`版` → バージョン / `関所` → ゲート"
     ]
 
 
@@ -467,7 +441,9 @@ def test_prompt_only_consumes_the_current_sessions_hits(
     assert len(prompt_lines(other)) == 1
     assert record_available
     assert prompt_lines(same)[1:] == [PREVIOUS_HITS_HEADER + "`版` → バージョン"]
-    assert prompt_lines(other_with_hits)[1:] == [PREVIOUS_HITS_HEADER + "`関所`"]
+    assert prompt_lines(other_with_hits)[1:] == [
+        PREVIOUS_HITS_HEADER + "`関所` → ゲート"
+    ]
     assert not (state_dir / f"{filename}.json").exists()
 
 
@@ -509,10 +485,10 @@ def test_prompt_exits_silently_for_missing_or_invalid_stdin(
     tmp_path: Path, stdin: str
 ) -> None:
     # Arrange
-    missing_rule = tmp_path / "rules.md"
+    rules = real_rules(tmp_path)
 
     # Act
-    stdout = run_hook("prompt", stdin, missing_rule)
+    stdout = run_hook("prompt", stdin, rules)
 
     # Assert
     assert stdout == ""
@@ -536,7 +512,7 @@ def test_stop_records_a_word_split_across_adjacent_transcript_blocks(
         },
     )
 
-    rule_path = tmp_path / "rules.md"
+    rule_path = small_rules(tmp_path)
 
     # Act
     stopped = send_payload("stop", payload, rule_path)
@@ -544,7 +520,7 @@ def test_stop_records_a_word_split_across_adjacent_transcript_blocks(
 
     # Assert
     assert stopped is None
-    assert prompt_lines(prompted)[1] == PREVIOUS_HITS_HEADER + "`関所`"
+    assert prompt_lines(prompted)[1] == PREVIOUS_HITS_HEADER + "`関所` → ゲート"
 
 
 def test_stop_ignores_text_before_the_latest_genuine_user_message(
@@ -559,7 +535,7 @@ def test_stop_ignores_text_before_the_latest_genuine_user_message(
         text_record("assistant", "正常に完了"),
     )
 
-    rule_path = tmp_path / "rules.md"
+    rule_path = small_rules(tmp_path)
 
     # Act
     stopped = send_payload("stop", payload, rule_path)
@@ -587,7 +563,7 @@ def test_stop_keeps_assistant_text_across_tool_results_and_sidechain_users(
         text_record("assistant", "正常に完了"),
     )
 
-    rule_path = tmp_path / "rules.md"
+    rule_path = small_rules(tmp_path)
 
     # Act
     stopped = send_payload("stop", payload, rule_path)
@@ -595,7 +571,7 @@ def test_stop_keeps_assistant_text_across_tool_results_and_sidechain_users(
 
     # Assert
     assert stopped is None
-    assert prompt_lines(prompted)[1] == PREVIOUS_HITS_HEADER + "`版`"
+    assert prompt_lines(prompted)[1] == PREVIOUS_HITS_HEADER + "`版` → バージョン"
 
 
 def test_stop_skips_recording_when_the_transcript_is_missing(tmp_path: Path) -> None:
@@ -606,7 +582,7 @@ def test_stop_skips_recording_when_the_transcript_is_missing(tmp_path: Path) -> 
         "stop_hook_active": False,
     }
 
-    rule_path = tmp_path / "rules.md"
+    rule_path = small_rules(tmp_path)
 
     # Act
     stopped = send_payload("stop", payload, rule_path)
@@ -629,7 +605,7 @@ def test_stop_skips_recording_when_the_transcript_is_malformed(
     with path.open("a", encoding="utf-8") as stream:
         stream.write(invalid_record + "\n")
 
-    rule_path = tmp_path / "rules.md"
+    rule_path = small_rules(tmp_path)
 
     # Act
     stopped = send_payload("stop", payload, rule_path)
@@ -646,10 +622,10 @@ def test_entrypoint_exits_silently_for_invalid_payloads(
     tmp_path: Path, mode: str, stdin: str
 ) -> None:
     # Arrange
-    missing_rule = tmp_path / "rules.md"
+    rules = real_rules(tmp_path)
 
     # Act
-    stdout = run_hook(mode, stdin, missing_rule)
+    stdout = run_hook(mode, stdin, rules)
 
     # Assert
     assert stdout == ""
@@ -674,7 +650,7 @@ def codex_call(tmp_path: Path) -> Callable[..., dict | None]:
             **({"tool_use_id": "tool-1"} if mode in {"pre-tool", "post-edit"} else {}),
             **fields,
         }
-        return send_payload(mode, payload, tmp_path / "rules.md")
+        return send_payload(mode, payload, small_rules(tmp_path))
 
     return call
 
@@ -730,7 +706,12 @@ def test_codex_patch_checks_only_added_document_lines(
 
 @pytest.mark.parametrize(
     ("message", "reminder"),
-    [("新版", "`版`"), ("", None), ("clean", None), (None, "`関所`")],
+    [
+        ("新版", "`版` → バージョン"),
+        ("", None),
+        ("clean", None),
+        (None, "`関所` → ゲート"),
+    ],
 )
 def test_codex_stop_prefers_the_last_assistant_message(
     codex_call: Callable[..., dict | None],
