@@ -8,7 +8,7 @@ from support import (
     AKAPEN,
     CLAUDE,
     CLAUDE_BIN,
-    DAY,
+    RUN,
     blocks,
     candidate,
     claude,
@@ -65,7 +65,7 @@ def test_run_writes_candidates_from_transcripts_under_the_state_dir_reports(
 
     # Assert
     assert result.returncode == 0, result.stderr
-    path = reports_of(env) / DAY / "candidates.json"
+    path = reports_of(env) / RUN / "candidates.json"
     assert Path(result.stdout.strip()) == path
     assert [item["word"] for item in read_json(path)["candidates"]] == ["設定の束"]
     assert read_json(path.with_name("input.json"))["flags"][0]["source"] == "claude"

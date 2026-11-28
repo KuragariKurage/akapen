@@ -17,6 +17,7 @@ from support import (
     NOW,
     OLDER,
     RECENT,
+    RUN,
     TEMPLATE_RULES,
     blocks,
     candidate,
@@ -305,7 +306,7 @@ def test_run_publishes_deduplicated_valid_candidates_and_advances_state(
     ]
     output = f"\n```json\n{json.dumps(items)}\n```\n```json\n[]\n```\n"
     reports = reports_of(env)
-    path = reports / DAY / "candidates.json"
+    path = reports / RUN / "candidates.json"
 
     # Act
     result = invoke(fake_cli(tmp_path, env, output), "run")
@@ -342,7 +343,9 @@ def test_run_failure_preserves_state_and_records_cli_output(
     outcomes = []
     for output, status in cases:
         result = invoke(fake_cli(tmp_path, env, output, status), "run")
-        log = (reports / DAY / "error.log").read_text(encoding="utf-8")
+        log = Path(read_json(reports / "last_error.json")["path"]).read_text(
+            encoding="utf-8"
+        )
         outcomes.append((result, log, output))
 
     # Assert
@@ -363,7 +366,7 @@ def test_failure_redacts_the_oauth_token(env: dict[str, str], tmp_path: Path) ->
 
     # Act
     result = invoke(cli_env, "run")
-    log = (reports_of(env) / DAY / "error.log").read_text(encoding="utf-8")
+    log = (reports_of(env) / RUN / "error.log").read_text(encoding="utf-8")
 
     # Assert
     assert result.returncode == 1
@@ -377,7 +380,7 @@ def test_failed_run_records_a_session_start_notice_with_the_log_path(
 ) -> None:
     # Arrange
     reports = reports_of(env)
-    log = reports / DAY / "error.log"
+    log = reports / RUN / "error.log"
     invalid = {**candidate("項目群"), "examples": ["\ud800"]}
     cli_env = fake_cli(tmp_path, env, json.dumps([invalid]))
 
@@ -452,7 +455,7 @@ def test_run_publishes_an_empty_list_as_a_success(
     # Assert
     assert result.returncode == 0, result.stderr
     reports = reports_of(env)
-    path = reports / DAY / "candidates.json"
+    path = reports / RUN / "candidates.json"
     assert read_json(path)["candidates"] == []
     assert read_json(reports / "latest.json") == {"path": str(path)}
     assert (reports / "state.json").is_file()

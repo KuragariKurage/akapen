@@ -22,6 +22,7 @@ NOW = "2026-11-27T17:00:00+09:00"
 RECENT = "2026-11-24T08:00:00Z"
 OLDER = "2026-11-17T08:00:00Z"
 DAY = "2026-11-27"
+RUN = "2026-11-27T170000"
 STATE = "AKAPEN_STATE_DIR"
 CLAUDE = "AKAPEN_CLAUDE_PROJECTS"
 CODEX = "AKAPEN_CODEX_SESSIONS"
@@ -161,7 +162,8 @@ def scan(env: dict[str, str], *args: str) -> dict:
     result = invoke(env, "scan", *args)
     assert result.returncode == 0, result.stderr
     path = Path(result.stdout.strip())
-    assert path == reports_of(env) / DAY / "input.json"
+    assert path.parent.parent == reports_of(env) and path.name == "input.json"
+    assert path.parent.name.startswith(RUN)
     return read_json(path)
 
 
