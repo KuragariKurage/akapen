@@ -43,6 +43,11 @@ def add_setup_parsers(commands: argparse._SubParsersAction) -> None:
     init.add_argument("--force", action="store_true", help="overwrite an existing file")
     check = commands.add_parser("check", help="run every rule's hits and misses")
     check.add_argument("--rules", type=Path, default=None)
+    install = commands.add_parser("install", help="write the rule document and hooks")
+    install.add_argument("--agent", choices=("claude", "codex"), required=True)
+    install.add_argument("--dry-run", action="store_true")
+    install.add_argument("--settings", type=Path, default=None)
+    install.add_argument("--doc", type=Path, default=None)
 
 
 def add_weekly_parsers(commands: argparse._SubParsersAction) -> None:
@@ -120,6 +125,10 @@ def main(argv: list[str] | None = None) -> int:
         from akapen.check import check_rules
 
         return check_rules(args.rules or rules_path())
+    if args.command == "install":
+        from akapen.install import install
+
+        return install(args.agent, rules_path(), args.doc, args.settings, args.dry_run)
     if args.command == "render":
         from akapen.render import render_file
 
