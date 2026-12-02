@@ -11,6 +11,7 @@ from akapen.paths import reports_dir
 from akapen.reports import (
     atomic_write,
     candidate_entries,
+    kept_candidates,
     latest_candidate_path,
     read_object,
     write_json,
@@ -44,11 +45,20 @@ def scan_or_run(args: argparse.Namespace, reports: Path) -> int:
     directory = new_run_directory(reports, now)
     data = scan_transcripts(since, now)
     input_path = directory / "input.json"
-    write_json(input_path, data)
     if args.command == "scan":
+        write_json(input_path, data)
         print(input_path)
         return 0
 
+    kept = list(kept_candidates(reports))
+    data = {
+        **data,
+        "kept": sorted({item["word"] for item in kept if item.get("kind") != "usage"}),
+        "kept_usages": sorted(
+            {item["word"] for item in kept if item.get("kind") == "usage"}
+        ),
+    }
+    write_json(input_path, data)
     last_error_path = reports / "last_error.json"
     candidates, error = run_judge(input_path, data, reports)
     if candidates is None:
@@ -57,13 +67,14 @@ def scan_or_run(args: argparse.Namespace, reports: Path) -> int:
         write_json(last_error_path, {"path": str(log), "at": now.isoformat()})
         return 1
 
+    kept_ids = {item["id"] for item in kept}
     path = directory / "candidates.json"
     write_json(
         path,
         {
             "period": data["period"],
             "created_at": now.isoformat(),
-            "candidates": candidates,
+            "candidates": [item for item in candidates if item["id"] not in kept_ids],
         },
     )
     write_json(reports / "latest.json", {"path": str(path)})
