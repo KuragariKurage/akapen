@@ -41,6 +41,14 @@ API の入り口を追加する。
 
 uv と Python 3.13 以上が必要です。
 
+### コーディングエージェントに頼む
+
+Claude Code または Codex に次のプロンプトを貼り付けてください。
+
+```text
+Follow the README at https://github.com/KuragariKurage/akapen to install akapen, configure its hooks for this agent, and verify the setup.
+```
+
 ### 1. CLI をインストールする
 
 ```sh
