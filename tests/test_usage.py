@@ -33,8 +33,8 @@ def env(tmp_path: Path) -> dict[str, str]:
 
 def write_rules(path: Path) -> Path:
     path.write_text(
-        '[[word]]\nlabel = "検証用の語（例の意味）"\nsuggestion = "別の語"\n\n'
-        f'[[usage]]\nlabel = "{BANNED_USAGE}"\nsuggestion = "名詞句にします。"\n',
+        '[[word]]\nlevel = "warn"\nlabel = "検証用の語（例の意味）"\nsuggestion = "別の語"\n\n'
+        f'[[usage]]\nlevel = "warn"\nlabel = "{BANNED_USAGE}"\nsuggestion = "名詞句にします。"\n',
         encoding="utf-8",
     )
     return path

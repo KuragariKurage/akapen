@@ -319,7 +319,10 @@ def test_prompt_lists_every_template_word_even_without_session_history(
     lines = prompt_lines(send_payload("prompt", payload, real_rules(tmp_path)))
 
     # Assert
-    assert len(lines) == 1
+    assert lines[1:] == [
+        "修正を勧めるルール（元の文を残してもよい）",
+        "太字ラベルの箇条書き → 本文と重複するラベルは外す。期限や担当者など、項目名と値を並べるときは残してよい",
+    ]
     word_list = lines[0].removeprefix(PROMPT_HEADER)
     words = word_list.split("、")
     labels = [

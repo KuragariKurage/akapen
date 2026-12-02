@@ -11,6 +11,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
+ACCEPTED_LEVELS = {"ban": "error", "warn": "warn"}
+
 
 def reject_constant(value: str) -> None:
     raise ValueError(f"Invalid JSON constant: {value}")
@@ -87,9 +89,11 @@ def with_defaults(item: dict[str, Any]) -> dict[str, Any]:
 
 def decisions(path: Path) -> list[dict[str, Any]]:
     return [
-        with_defaults(item)
+        {**with_defaults(item), "level": ACCEPTED_LEVELS[decision]}
         for item in candidate_entries(read_object(path))
-        if item.get("decision") == "ban" and item.get("status", "open") != "applied"
+        if isinstance(decision := item.get("decision"), str)
+        and decision in ACCEPTED_LEVELS
+        and item.get("status", "open") != "applied"
     ]
 
 

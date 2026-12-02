@@ -591,7 +591,7 @@ def test_review_persists_ban_keep_and_undo_with_timestamps(env: dict[str, str]) 
     path = write_review_candidates(env, item, extra="preserve")
 
     with review(env, "--path", str(path)) as (_, url):
-        for decision in ("ban", "keep", None):
+        for decision in ("ban", "warn", None, "keep", None):
             # Act
             body = json.dumps({"id": "first", "decision": decision}).encode()
             status, _, payload = post(url, "decide", body)
@@ -695,7 +695,7 @@ def test_review_done_exits_successfully_with_a_decision_summary(
         env,
         {**candidate("項目群"), "id": "first", "decision": "ban"},
         {**candidate("分類先"), "id": "second", "decision": "keep"},
-        {**candidate("設定値"), "id": "third"},
+        {**candidate("設定値"), "id": "third", "decision": "warn"},
         {**candidate("対象外"), "id": "fourth"},
     )
 
@@ -710,7 +710,7 @@ def test_review_done_exits_successfully_with_a_decision_summary(
     # Assert
     assert status == 200
     assert process.returncode == 0, error
-    assert output.strip() == "禁止 1 / 見送り 1 / 未選択 2"
+    assert output.strip() == "必須 1 / 推奨 1 / 見送り 1 / 未選択 1"
     assert not error
 
 
@@ -727,17 +727,25 @@ def test_review_exits_successfully_after_the_idle_timeout(env: dict[str, str]) -
 
     # Assert
     assert process.returncode == 0, error
-    assert output.strip() == "禁止 0 / 見送り 0 / 未選択 0"
+    assert output.strip() == "必須 0 / 推奨 0 / 見送り 0 / 未選択 0"
 
 
-def test_decisions_reports_only_bans_that_have_not_been_applied(
+def test_decisions_returns_unapplied_rules_with_their_level(
     env: dict[str, str],
 ) -> None:
     # Arrange
     banned = {**candidate("項目群"), "id": "first", "decision": "ban"}
+    warning = {
+        **candidate("文体"),
+        "id": "warning",
+        "decision": "warn",
+        "kind": "usage",
+    }
     path = write_review_candidates(
         env,
         banned,
+        warning,
+        {**warning, "id": "applied-warning", "status": "applied"},
         {**banned, "id": "second", "status": "applied"},
         {**banned, "id": "third", "decision": "keep"},
         {**candidate("設定値"), "id": "fourth"},
@@ -748,7 +756,15 @@ def test_decisions_reports_only_bans_that_have_not_been_applied(
 
     # Assert
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == [{**banned, "status": "open"}]
+    assert json.loads(result.stdout) == [
+        {**banned, "status": "open", "level": "error"},
+        {**warning, "status": "open", "level": "warn"},
+    ]
+    assert (
+        invoke(env, "mark-applied", "--path", str(path), "first", "warning").returncode
+        == 0
+    )
+    assert json.loads(invoke(env, "decisions", "--path", str(path)).stdout) == []
 
 
 def test_mark_applied_updates_known_ids_and_changes_nothing_for_unknown_ids(

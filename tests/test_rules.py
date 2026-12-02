@@ -63,6 +63,9 @@ def test_the_real_rules_file_loads_without_validation_errors() -> None:
     # Assert
     assert len(rule_set.words) > 0 and len(rule_set.usages) > 0
     assert all(entry.suggestion for entry in rule_set.all)
+    assert [entry.label for entry in rule_set.all if entry.level == "warn"] == [
+        "太字ラベルの箇条書き"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -180,7 +183,7 @@ def test_usage_without_pattern_is_listed_and_rendered_but_never_reported(
     context = prompt["hookSpecificOutput"]["additionalContext"].splitlines()
     assert context[1] == USAGE_REMINDER + "定型句で始める"
     assert edited == ""
-    assert "| 定型句で始める | 要点から書く |" in markdown
+    assert "| error | 定型句で始める | 要点から書く |" in markdown
 
 
 def test_suggestion_with_a_pipe_is_escaped_in_markdown_and_plain_in_the_reason(
@@ -199,7 +202,7 @@ def test_suggestion_with_a_pipe_is_escaped_in_markdown_and_plain_in_the_reason(
     output = json.loads(run_hook("pre-tool", json.dumps(payload), rules))
 
     # Assert
-    assert "| 版 | A \\| B |" in markdown
+    assert "| error | 版 | A \\| B |" in markdown
     reason = output["hookSpecificOutput"]["permissionDecisionReason"]
     assert reason.splitlines()[1].endswith(" → A | B")
 
@@ -243,8 +246,8 @@ def test_render_updates_an_out_of_date_table_and_check_then_passes(
     assert rendered.returncode == 0, rendered.stderr
     assert checked.returncode == 0, checked.stderr
     updated = markdown.read_text(encoding="utf-8")
-    assert "| 追加した語 | 別の語 |" in updated
-    assert updated.replace("| 追加した語 | 別の語 |\n", "") == original
+    assert "| error | 追加した語 | 別の語 |" in updated
+    assert updated.replace("| error | 追加した語 | 別の語 |\n", "") == original
 
 
 def test_render_check_fails_without_writing_on_an_out_of_date_markdown(
@@ -275,7 +278,7 @@ def test_render_reads_the_rules_from_akapen_rules_when_rules_is_omitted(
 
     # Assert
     assert result.returncode == 0, result.stderr
-    assert "| 追加した語 | 別の語 |" in markdown.read_text(encoding="utf-8")
+    assert "| error | 追加した語 | 別の語 |" in markdown.read_text(encoding="utf-8")
 
 
 def test_render_leaves_prose_outside_the_markers_unchanged(tmp_path: Path) -> None:
@@ -294,3 +297,38 @@ def test_render_leaves_prose_outside_the_markers_unchanged(tmp_path: Path) -> No
     assert middle == "\n\nMiddle prose.\n\n"
     assert after == "\n\nClosing prose.\n"
     assert "| old |" not in rendered
+
+
+@pytest.mark.parametrize("kind", ["word", "usage"])
+@pytest.mark.parametrize(
+    "value, expected",
+    [("", "error"), ('level="error"', "error"), ('level="warn"', "warn")],
+)
+def test_rules_resolve_the_authors_level(
+    tmp_path: Path, kind: str, value: str, expected: str
+) -> None:
+    # Arrange
+    rules = write_rules(
+        tmp_path, f'[[{kind}]]\nlabel="sample"\nsuggestion="rewrite"\n{value}'
+    )
+
+    # Act
+    (entry,) = load_rules(rules).all
+
+    # Assert
+    assert entry.level == expected
+
+
+@pytest.mark.parametrize("value", ['"info"', '""', "3", "[]"])
+def test_invalid_level_names_the_rule(tmp_path: Path, value: str) -> None:
+    # Arrange
+    rules = write_rules(tmp_path, WORD_ENTRY + f"level = {value}\n")
+
+    # Act
+    with pytest.raises(RulesError) as error:
+        load_rules(rules)
+
+    # Assert
+    assert "word[0]" in str(error.value)
+    assert "版" in str(error.value)
+    assert "level" in str(error.value)

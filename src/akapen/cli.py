@@ -56,13 +56,17 @@ def add_weekly_parsers(commands: argparse._SubParsersAction) -> None:
         options.add_argument("--since", type=parse_time)
         options.add_argument("--now", type=parse_time, help=argparse.SUPPRESS)
     commands.add_parser("notice")
-    local_review = commands.add_parser("review")
+    local_review = commands.add_parser(
+        "review", help="choose required rules, advisory rules or skip"
+    )
     local_review.add_argument("--path", type=Path)
     local_review.add_argument("--no-open", action="store_true")
     local_review.add_argument(
         "--idle-timeout", type=positive_seconds, default=DEFAULT_IDLE_TIMEOUT
     )
-    commands.add_parser("decisions").add_argument("--path", type=Path)
+    commands.add_parser(
+        "decisions", help="export pending required and advisory rules with their levels"
+    ).add_argument("--path", type=Path)
     apply = commands.add_parser("mark-applied")
     apply.add_argument("--path", type=Path)
     apply.add_argument("ids", nargs="+")

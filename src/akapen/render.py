@@ -4,11 +4,11 @@ import re
 import sys
 from pathlib import Path
 
-from akapen.rules import load_rules
+from akapen.rules import Rule, load_rules
 
 TABLE_HEADERS = {
-    "words": ("書かない語", "意味に合わせた書き方"),
-    "usages": ("しない書き方", "代わりの書き方"),
+    "words": ("語", "意味に合わせた書き方"),
+    "usages": ("書き方", "代わりの書き方"),
 }
 
 
@@ -20,9 +20,12 @@ def cell(text: str) -> str:
     return text.replace("|", r"\|")
 
 
-def render_table(header: tuple[str, str], rows: list[tuple[str, str]]) -> str:
-    lines = [f"| {header[0]} | {header[1]} |", "|---|---|"]
-    lines.extend(f"| {cell(label)} | {cell(text)} |" for label, text in rows)
+def render_table(header: tuple[str, str], rules: tuple[Rule, ...]) -> str:
+    lines = [f"| レベル | {header[0]} | {header[1]} |", "|---|---|---|"]
+    lines.extend(
+        f"| {rule.level} | {cell(rule.label)} | {cell(rule.suggestion)} |"
+        for rule in rules
+    )
     return "\n".join(lines)
 
 
@@ -40,8 +43,7 @@ def render(markdown: str, rules_path: Path) -> str:
     rule_set = load_rules(rules_path)
     groups = {"words": rule_set.words, "usages": rule_set.usages}
     for name, header in TABLE_HEADERS.items():
-        rows = [(entry.label, entry.suggestion) for entry in groups[name]]
-        markdown = replace_section(markdown, name, render_table(header, rows))
+        markdown = replace_section(markdown, name, render_table(header, groups[name]))
     return markdown
 
 

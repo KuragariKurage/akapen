@@ -111,6 +111,13 @@ misses = ["技術書を出版する。"]
 `hits` は検出してほしい例文、`misses` は検出してほしくない例文です。
 `pattern` を書かないエントリーは検出に使わず、入力のたびに渡す一覧にだけ入ります。
 
+語と書き方のどちらにも `level` を設定できます。
+
+- `error`（省略時）は修正必須です。対象の投稿で一致すると、hook が投稿を止めます。
+- `warn` では、入力のたびにエージェントへルール名と `suggestion` を渡します。元の文を残してもよく、編集後や投稿前に修正を求めません。
+
+初期設定で `warn` になるのは太字ラベルの箇条書きです。たとえば `- **期限**: 11月末` は、そのまま投稿できます。既存の設定で推奨に変えたいルールには `level = "warn"` を追記してください。ルール文書の説明を自分で管理している場合は、必須と推奨の違いをその説明にも記載してください。
+
 編集したら、例文を判定してからルール文書を更新します。
 
 ```sh
@@ -127,19 +134,19 @@ akapen run
 akapen review
 ```
 
-候補ごとに「禁止にする」か「見送る」を押します。選び終わったら「完了」を押します。
+候補ごとに「修正を必須にする」「修正を勧める」「見送る」から選びます。選び終わったら「完了」を押します。
 
-![akapen のレビュー画面。「禁止にする」と「見送る」を候補ごとに選べる](docs/review-screen.png)
+![akapen のレビュー画面。候補ごとに必須、推奨、見送りを選べる](docs/review-screen.png)
 
 *サンプルデータを使ったレビュー画面*
 
-「禁止にする」を選んだ候補をルールに追加するには `akapen-review` スキルをインストールします。
+採用した候補をルールに追加するには `akapen-review` スキルをインストールします。
 
 ```sh
 npx skills add KuragariKurage/akapen
 ```
 
-操作を終えたらエージェントに「選んだ」と伝えてください。エージェントが禁止にした候補をルールに追加します。
+操作を終えたらエージェントに「選んだ」と伝えてください。エージェントが選んだレベルでルールを追加します。
 
 毎週自動で実行する場合は、macOS の launchd または Linux の systemd timer を設定します。[定期実行とログインの手順](skills/akapen-review/references/scheduling.md)
 
@@ -176,7 +183,7 @@ dotfiles などで設定ファイルを管理しているときは、`akapen ins
 | `akapen run [--since TIME]` | 会話ログを読み、Claude CLI で候補を判定して `candidates.json` を書く |
 | `akapen scan [--since TIME]` | 会話ログを集計して `input.json` に保存する |
 | `akapen review [--path PATH] [--no-open] [--idle-timeout SECONDS]` | 候補を選ぶページを 127.0.0.1 で開く |
-| `akapen decisions [--path PATH]` | 禁止にして、まだルールに反映していない候補を JSON で出力する |
+| `akapen decisions [--path PATH]` | 必須または推奨を選んだ未反映の候補とレベルを JSON で出力する |
 | `akapen mark-applied [--path PATH] ID...` | 候補を反映済みにする |
 | `akapen notice` | 未選別の候補や前回の失敗を、SessionStart hook の JSON で知らせる |
 
