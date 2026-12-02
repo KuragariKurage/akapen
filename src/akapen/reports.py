@@ -3,7 +3,7 @@
 import fcntl
 import json
 import os
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from http import HTTPStatus
@@ -60,6 +60,25 @@ def candidate_entries(report: dict[str, Any]) -> list[dict[str, Any]]:
     ):
         raise TypeError("Expected a list of candidate objects")
     return entries
+
+
+def kept_candidates(reports: Path) -> Iterator[dict[str, Any]]:
+    for path in reports.glob("*/candidates.json"):
+        try:
+            kept = [
+                item
+                for item in candidate_entries(read_object(path))
+                if item.get("decision") == "keep"
+            ]
+            for item in kept:
+                word = item.get("word")
+                if not isinstance(word, str) or not isinstance(item.get("id"), str):
+                    raise TypeError("Expected a word and id for each kept candidate")
+                # JSON can decode escaped surrogates that cannot go in the UTF-8 input.
+                word.encode("utf-8")
+        except (OSError, RecursionError, TypeError, ValueError):
+            continue
+        yield from kept
 
 
 def with_defaults(item: dict[str, Any]) -> dict[str, Any]:
