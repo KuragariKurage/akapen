@@ -85,15 +85,17 @@ def test_check_passes_on_the_template_rules(env: dict[str, str]) -> None:
     assert len(result.stdout.strip().splitlines()) == 1
 
 
+@pytest.mark.parametrize("level", ["error", "warn"])
 def test_check_fails_and_names_the_entry_when_a_hits_example_is_not_detected(
-    env: dict[str, str], tmp_path: Path
+    level: str, env: dict[str, str], tmp_path: Path
 ) -> None:
     # Arrange
     rules = tmp_path / "rules.toml"
     rules.write_text(
         TEMPLATE_WORD.format(
             label="束ねる", pattern="束ね", hit="設定をまとめる。", miss="花束"
-        ),
+        )
+        + f'\nlevel = "{level}"\n',
         encoding="utf-8",
     )
 

@@ -6,7 +6,7 @@
 <title>akapen</title>
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNjAgMTYwIj48cmVjdCB4PSI0IiB5PSI0IiB3aWR0aD0iMTUyIiBoZWlnaHQ9IjE1MiIgcng9IjMwIiBmaWxsPSIjZmJmY2ZiIiBzdHJva2U9IiMxZDI0MjIiIHN0cm9rZS1vcGFjaXR5PSIuMTUiIHN0cm9rZS13aWR0aD0iMiIvPjx0ZXh0IHg9IjgwIiB5PSIxMTgiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZvbnQtZmFtaWx5PSJIaXJhZ2lubyBNaW5jaG8gUHJvTiwgWXUgTWluY2hvLCBzZXJpZiIgZm9udC13ZWlnaHQ9IjYwMCIgZm9udC1zaXplPSI5MiIgZmlsbD0iIzFkMjQyMiI+54mIPC90ZXh0PjxwYXRoIGQ9Ik0zNCA4MCBRIDUyIDk4LCA2NiAxMjQgUSAxMDAgNzQsIDE0NCAzMCIgc3Ryb2tlPSIjZDIzODJjIiBzdHJva2Utd2lkdGg9IjkiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgZmlsbD0ibm9uZSIvPjx0ZXh0IHg9IjQwIiB5PSIzOCIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC1mYW1pbHk9IkhpcmFnaW5vIE1hcnUgR290aGljIFByb04sIEhpcmFnaW5vIFNhbnMsIHNhbnMtc2VyaWYiIGZvbnQtd2VpZ2h0PSI3MDAiIGZvbnQtc2l6ZT0iMjIiIGZpbGw9IiNkMjM4MmMiIHRyYW5zZm9ybT0icm90YXRlKC04IDQwIDMyKSI+dmVyLjwvdGV4dD48L3N2Zz4=">
 <style>
-/* Layout: one column of specimen cards, each word set large like a proof mark, two decisions under it. */
+/* Layout: one column of specimen cards, each word set large like a proof mark, review actions under it. */
 :root {
   --bg: #eef1ef;
   --paper: #fbfcfb;
@@ -82,6 +82,7 @@ button:disabled { cursor: default; opacity: .55; }
   font: inherit; font-weight: 700; padding: 8px 18px; border-radius: 8px; cursor: pointer; border: 1px solid transparent;
 }
 .b-ban { background: var(--pen); color: #fff; }
+.b-warn { background: var(--keep-soft); color: var(--keep); }
 .b-keep { background: transparent; color: var(--ink); border-color: var(--line) !important; }
 .b-undo { background: transparent; color: var(--muted); border: none; text-decoration: underline; padding-inline: 4px !important; }
 .actions button:focus-visible, .tabs button:focus-visible, .done:focus-visible { outline: 2px solid var(--keep); outline-offset: 2px; }
@@ -108,7 +109,8 @@ button:disabled { cursor: default; opacity: .55; }
     <h1 class="logo"><svg viewBox="0 0 420 150" role="img" aria-label="akapen"><text x="22" y="112" class="lg-word">写し</text><path d="M30 72 Q 46 90, 60 112 Q 104 64, 172 32" class="lg-pen" stroke-width="7"/><path d="M36 62 L 46 46 L 56 62" class="lg-pen" stroke-width="3.5"/><text x="6" y="36" class="lg-fix" transform="rotate(-4 50 30)">コピー</text><text x="186" y="108" class="lg-mark"><tspan class="lg-red">aka</tspan><tspan>pen</tspan></text><path d="M190 122 C 240 128, 300 126, 398 118" class="lg-pen" stroke-width="3" opacity=".55"/></svg></h1>
     <div class="tally" aria-live="polite">
       <span>未選択 <b id="n-open">0</b></span>
-      <span>禁止 <b id="n-ban">0</b></span>
+      <span>必須 <b id="n-ban">0</b></span>
+      <span>推奨 <b id="n-warn">0</b></span>
       <span>見送り <b id="n-keep">0</b></span>
     </div>
     <button id="done" class="done" type="button" disabled>完了</button>
@@ -130,6 +132,11 @@ button:disabled { cursor: default; opacity: .55; }
   const noteEl = document.getElementById("note");
   const kinds = ["flagged", "usage", "judged"];
   const kindLabels = { flagged: "あなたの指摘", usage: "書き方", judged: "読み直して検出" };
+  const decisions = new Map([
+    ["ban", "修正を必須にする"],
+    ["warn", "修正を勧める"],
+    ["keep", "見送る"],
+  ]);
   let view = "open";
   let docs = [];
   const doneEl = document.getElementById("done");
@@ -170,7 +177,7 @@ button:disabled { cursor: default; opacity: .55; }
 
   function stateOf(d) {
     if (d.status === "applied") return "applied";
-    return d.decision === "ban" || d.decision === "keep" ? d.decision : "open";
+    return decisions.has(d.decision) ? d.decision : "open";
   }
 
   function setBusy(value) {
@@ -230,14 +237,14 @@ button:disabled { cursor: default; opacity: .55; }
     if (st === "applied") {
       act.append(el("span", "state", "反映済み"));
     } else if (st === "open") {
-      const ban = el("button", "b-ban", "禁止にする");
-      const keep = el("button", "b-keep", "見送る");
-      ban.disabled = keep.disabled = busy || finished;
-      ban.addEventListener("click", () => decide(d.id, "ban"));
-      keep.addEventListener("click", () => decide(d.id, "keep"));
-      act.append(ban, keep);
+      for (const [decision, label] of decisions) {
+        const button = el("button", "b-" + decision, label);
+        button.disabled = busy || finished;
+        button.addEventListener("click", () => decide(d.id, decision));
+        act.append(button);
+      }
     } else {
-      act.append(el("span", "state", st === "ban" ? "禁止にする" : "見送る"));
+      act.append(el("span", "state", decisions.get(st)));
       const undo = el("button", "b-undo", "取り消す");
       undo.disabled = busy || finished;
       undo.addEventListener("click", () => decide(d.id, null));
@@ -248,15 +255,16 @@ button:disabled { cursor: default; opacity: .55; }
   }
 
   function render() {
-    const counts = { open: 0, ban: 0, keep: 0 };
+    const counts = { open: 0, ban: 0, warn: 0, keep: 0 };
     docs.forEach(d => { const s = stateOf(d); if (s in counts) counts[s] += 1; });
     document.getElementById("n-open").textContent = counts.open;
     document.getElementById("n-ban").textContent = counts.ban;
+    document.getElementById("n-warn").textContent = counts.warn;
     document.getElementById("n-keep").textContent = counts.keep;
     const shown = docs.filter(d => {
       const s = stateOf(d);
       if (view === "open") return s === "open";
-      if (view === "done") return s === "ban" || s === "keep";
+      if (view === "done") return decisions.has(s);
       return true;
     });
     listEl.replaceChildren();
@@ -264,7 +272,7 @@ button:disabled { cursor: default; opacity: .55; }
       const e = el("div", "empty");
       if (view === "open" && docs.length) {
         e.append(el("strong", null, "すべて選び終わりました"));
-        e.append(document.createTextNode("Claude に「選んだ」と伝えると、禁止にした語で PR を作ります。"));
+        e.append(document.createTextNode("「完了」を押してエージェントに「選んだ」と伝えると、採用した候補をルールに追加します。"));
       } else {
         e.append(el("strong", null, "候補はまだありません"));
         e.append(document.createTextNode("金曜のスキャンのあと、ここに候補が並びます。"));

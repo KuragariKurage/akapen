@@ -4,13 +4,14 @@ import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from akapen.paths import rules_path
 
 KINDS = ("word", "usage")
 KNOWN_FILTERS = frozenset({"standalone-noun"})
 ALLOWED_KEYS = frozenset(
-    {"label", "pattern", "excludes", "filter", "suggestion", "hits", "misses"}
+    {"level", "label", "pattern", "excludes", "filter", "suggestion", "hits", "misses"}
 )
 QUALIFIER = re.compile(r"（[^）]*）")
 
@@ -29,12 +30,20 @@ class Rule:
     filter: str | None = None
     hits: tuple[str, ...] = ()
     misses: tuple[str, ...] = ()
+    level: Literal["error", "warn"] = "error"
 
 
 @dataclass(frozen=True)
 class RuleSet:
     words: tuple[Rule, ...] = ()
     usages: tuple[Rule, ...] = ()
+
+    @property
+    def required(self) -> "RuleSet":
+        return RuleSet(
+            words=tuple(rule for rule in self.words if rule.level == "error"),
+            usages=tuple(rule for rule in self.usages if rule.level == "error"),
+        )
 
     @property
     def all(self) -> tuple[Rule, ...]:
@@ -90,6 +99,9 @@ def parse_rule(kind: str, index: int, entry: object) -> Rule:
         raise RulesError(f"{where}: unknown key(s) {', '.join(unknown)}")
     label = required_string(entry, "label", where)
     where = f"{where} '{label}'"
+    level = entry.get("level", "error")
+    if level not in ("error", "warn"):
+        raise RulesError(f"{where}: 'level' must be 'error' or 'warn'")
     pattern = compile_pattern(entry, where)
     hits = string_list(entry, "hits", where)
     if pattern is None and hits:
@@ -99,6 +111,7 @@ def parse_rule(kind: str, index: int, entry: object) -> Rule:
     return Rule(
         kind=kind,
         label=label,
+        level=level,
         suggestion=required_string(entry, "suggestion", where),
         pattern=pattern,
         excludes=string_list(entry, "excludes", where),

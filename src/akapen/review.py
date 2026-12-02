@@ -192,7 +192,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
             not isinstance(data, dict)
             or data.keys() != {"id", "decision"}
             or not isinstance(data["id"], str)
-            or data["decision"] not in ("ban", "keep", None)
+            or data["decision"] not in ("ban", "warn", "keep", None)
         ):
             self.send_error(HTTPStatus.BAD_REQUEST)
             return
@@ -227,7 +227,8 @@ def review(path: Path, lock_dir: Path, idle_timeout: float, no_open: bool) -> in
         server.serve_until_finished(idle_timeout)
     entries = candidate_entries(read_object(path))
     bans = sum(item.get("decision") == "ban" for item in entries)
+    warnings = sum(item.get("decision") == "warn" for item in entries)
     keeps = sum(item.get("decision") == "keep" for item in entries)
     undecided = sum(item.get("decision") is None for item in entries)
-    print(f"禁止 {bans} / 見送り {keeps} / 未選択 {undecided}")
+    print(f"必須 {bans} / 推奨 {warnings} / 見送り {keeps} / 未選択 {undecided}")
     return 0

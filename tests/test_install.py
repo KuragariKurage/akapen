@@ -106,6 +106,7 @@ def test_install_claude_registers_the_bare_akapen_command_for_five_events_and_wr
     assert commands(settings, "UserPromptSubmit") == [f"akapen hook prompt --doc {doc}"]
     assert settings["hooks"]["PostToolUse"][0]["matcher"] == "Edit|Write"
     assert doc.read_text(encoding="utf-8") == expected_document()
+    assert "| warn | 太字ラベルの箇条書き |" in doc.read_text(encoding="utf-8")
 
 
 def test_install_claude_preserves_unrelated_hooks_permissions_and_env(
@@ -263,8 +264,9 @@ def test_install_codex_appends_then_replaces_only_the_managed_block(
         "# My agents\n\nKeep this.\n\n<!-- akapen:begin -->\n"
     )
     assert expected_document().rstrip("\n") in after_first
+    assert "| warn | 太字ラベルの箇条書き |" in after_first
     final = agents.read_text(encoding="utf-8")
-    assert "| 追加した語 | 別の語 |" in final
+    assert "| error | 追加した語 | 別の語 |" in final
     assert outside_block(final) == outside_block(edited)
     hooks = json.loads((home(env) / ".codex/hooks.json").read_text("utf-8"))["hooks"]
     assert set(hooks) == CODEX_EVENTS

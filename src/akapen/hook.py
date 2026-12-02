@@ -304,17 +304,24 @@ def prompt_output(
     payload: dict[str, object], rule_set: RuleSet, doc: str | None
 ) -> dict[str, dict[str, str]]:
     header = DOC_PROMPT_HEADER.format(doc=doc) if doc else PROMPT_HEADER
-    context = header + reminder_words(rule_set.words)
-    if usage_labels := [entry.label for entry in rule_set.usages]:
+    required = rule_set.required
+    context = header + reminder_words(required.words)
+    if usage_labels := [entry.label for entry in required.usages]:
         context += "\n" + USAGE_PROMPT_HEADER + " / ".join(usage_labels)
-    if record := session_hits(payload, rule_set):
-        suggestion_for = suggestions(rule_set)
-        details = (
-            f"`{word}` → {suggestion}"
-            if (suggestion := suggestion_for.get(label))
-            else f"`{word}`"
-            for word, label in record.items()
-        )
+    advice = [
+        f"{rule.label} → {rule.suggestion}"
+        for rule in rule_set.all
+        if rule.level == "warn"
+    ]
+    if advice:
+        context += "\n修正を勧めるルール（元の文を残してもよい）\n" + "\n".join(advice)
+    suggestion_for = suggestions(required)
+    details = [
+        f"`{word}` → {suggestion_for[label]}"
+        for word, label in session_hits(payload, rule_set).items()
+        if label in suggestion_for
+    ]
+    if details:
         context += "\n" + PREVIOUS_HITS_HEADER + " / ".join(details)
     return {
         "hookSpecificOutput": {
@@ -333,7 +340,7 @@ def hook_output(
 ) -> object:
     if mode == "prompt":
         return prompt_output(payload, rule_set, doc)
-    if not (hits := collect_hits(mode, payload, rule_set)):
+    if not (hits := collect_hits(mode, payload, rule_set.required)):
         return None
     if mode == "stop":
         session_hits(payload, rule_set, hits)
