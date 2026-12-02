@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="static" width="620" height="166" viewBox="0 0 620 166">
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      .strike {
+        stroke-dasharray: 1;
+        animation: strike 350ms ease-out 300ms both;
+      }
+      .strike.second {
+        animation-delay: 540ms;
+      }
+      .revision {
+        animation: reveal 380ms ease-out 1000ms both;
+      }
+    }
+    @keyframes strike {
+      from { stroke-dashoffset: 1; }
+      to { stroke-dashoffset: 0; }
+    }
+    @keyframes reveal {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    :root:target .strike,
+    :root:target .revision {
+      animation: none;
+    }
+  </style>
+
+  <rect x="1" y="1" width="618" height="164" rx="16" fill="#fbfcfb" stroke="#d3dbd8" stroke-width="2"/>
+  <g fill="#5d6965" font-family="Hiragino Sans, Yu Gothic, Noto Sans CJK JP, sans-serif" font-size="22" text-anchor="middle">
+    <text x="310" y="46">AI エージェントが書く日本語を、</text>
+    <text x="310" y="76">自分のルールでチェックする。</text>
+  </g>
+  <g fill="none" stroke="#d2382c" stroke-width="3.5" stroke-linecap="round">
+    <path class="strike" pathLength="1" d="M137 39 Q294 36 484 41"/>
+    <path class="strike second" pathLength="1" d="M154 70 Q309 65 467 69"/>
+  </g>
+  <g class="revision">
+    <text x="310" y="129" fill="#1d2422" font-family="Hiragino Mincho ProN, Yu Mincho, Noto Serif CJK JP, serif" font-size="33" font-weight="600" text-anchor="middle">AI が書いた日本語に<tspan fill="#c62f27">赤ペン</tspan>を入れる</text>
+    <path d="M353 139 Q402 144 448 138" fill="none" stroke="#d2382c" stroke-width="2" stroke-linecap="round"/>
+  </g>
+</svg>

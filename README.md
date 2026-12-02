@@ -1,24 +1,53 @@
-# akapen
+<p align="center">
+  <img src="docs/akapen-icon.svg" width="112" height="112" alt="akapen のロゴ">
+</p>
 
-AI エージェントが書く日本語から、伝わりにくい語と書き方を検出するツールです。
-Claude Code と Codex の hook として動きます。
+<h1 align="center">akapen</h1>
 
-- 入力のたびに、禁止している語と書き方の一覧をエージェントに伝えます。
-- ドキュメントの編集や、`gh`、Slack、Notion、Linear への投稿に禁止した語が含まれていると、その操作をブロックして言い換えを示します。
-- 週に 1 回、会話ログから新しい候補を集めます。禁止にするかは、ローカルのページでボタンを押して選びます。
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/akapen-tagline.svg#static">
+    <img src="docs/akapen-tagline.svg" width="620" alt="紹介文の推敲例。「AI エージェントが書く日本語を、自分のルールでチェックする。」を「AI が書いた日本語に赤ペンを入れる」に直す">
+  </picture>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.13%2B-d2382c" alt="Python 3.13 以上">
+  <img src="https://img.shields.io/badge/Hook-Claude%20Code-414650" alt="Claude Code の hook に対応">
+  <img src="https://img.shields.io/badge/Hook-Codex-414650" alt="Codex の hook に対応">
+</p>
+
+<p align="center">
+  <a href="#インストール">インストール</a> ·
+  <a href="#ルールの編集">ルールの編集</a> ·
+  <a href="#週次スキャン">週次スキャン</a> ·
+  <a href="#コマンド">コマンド</a>
+</p>
+
+## 主な機能
+
+- プロンプトを送るたびに、避けたい語と書き方をエージェントに伝えます。
+- hook でルール違反を検出してエージェントに修正を求めます。Markdown などのファイル編集、GitHub の PR・Issue の作成・編集・コメント投稿（`gh`）、Linear への投稿が対象です。Claude Code では Slack と Notion への投稿もチェックします。
+- 会話ログから避けたい語や書き方を探します。ルールに追加するかはローカルのレビュー画面で選べます。
+
+初期ルールで検出する文と言い換えの例です。
+
+```text
+API の入り口を追加する。
+  → API のエンドポイントを追加する。
+```
 
 ## インストール
 
-uv と Python 3.12 以上が必要です。
+uv と Python 3.13 以上が必要です。
 
-### 1. コマンドを入れる
+### 1. CLI をインストールする
 
 ```sh
 uv tool install git+https://github.com/KuragariKurage/akapen
 ```
 
-`akapen` が `~/.local/bin` に入ります。
-hook は `akapen` をコマンド名で呼ぶので、Claude Code と Codex を起動するシェルの PATH に `~/.local/bin` が入っている必要があります。
+hook は `akapen` をコマンド名で実行します。Claude Code や Codex を起動するシェルの `PATH` に、`uv tool dir --bin` が返すディレクトリを含めてください。既定値は `~/.local/bin` です。
 
 ### 2. ルールファイルを作る
 
@@ -26,10 +55,10 @@ hook は `akapen` をコマンド名で呼ぶので、Claude Code と Codex を�
 akapen init
 ```
 
-禁止する語と書き方の初期セットが `~/.config/akapen/rules.toml` に作られます。
-すでにファイルがあるときは何も変更しません。
+初期ルールを `~/.config/akapen/rules.toml` に作成します。
+ファイルがすでにある場合はエラーになります。初期ルールで上書きするには `--force` を指定します。
 
-### 3. エージェントに登録する
+### 3. hook を登録する
 
 使っているエージェントごとに実行します。
 
@@ -38,28 +67,14 @@ akapen install --agent claude
 akapen install --agent codex
 ```
 
-Codex で hook を使うには、`~/.codex/config.toml` に次の設定が必要です。
-akapen はこのファイルを編集しないので、ないときは自分で足してください。
+Codex では、`~/.codex/config.toml` の `[features]` で `hooks` を有効にします。
 
 ```toml
 [features]
 hooks = true
 ```
 
-### 4. 選別のスキルを入れる
-
-```sh
-npx skills add KuragariKurage/akapen
-```
-
-週次スキャンの候補を選んでルールに足す手順を、`akapen-review` スキルとしてエージェントに入れます。
-
-### 5. 週次スキャンを設定する（任意）
-
-launchd（macOS）と systemd timer（Linux）の設定例は [scheduling.md](skills/akapen-review/references/scheduling.md) にあります。
-設定しなくても、`akapen run` を手で実行すれば候補を集められます。
-
-### 動作の確認
+### 動作確認
 
 次のコマンドの出力に語の一覧が入っていれば、ルールを読めています。
 
@@ -70,7 +85,7 @@ echo '{}' | akapen hook prompt
 エージェント側の登録は、新しいセッションを開いて確認します。
 禁止した語を含む Markdown ファイルを書かせると、書き込みの後に言い換えを求められます。
 
-## ルールを編集する
+## ルールの編集
 
 ルールは `~/.config/akapen/rules.toml` にあります。
 語は `[[word]]`、書き方は `[[usage]]` に 1 件ずつ書きます。
@@ -95,9 +110,32 @@ akapen check
 akapen install --agent claude   # 使っているエージェントごとに
 ```
 
-週次スキャンの候補から足すときは、`akapen-review` スキルがこの手順を行います。
+## 週次スキャン
 
-## install が変更するファイル
+`akapen run` は Claude CLI を使って会話ログから候補を集めます。`akapen review` でローカルのレビュー画面を開きます。
+
+```sh
+akapen run
+akapen review
+```
+
+候補ごとに「禁止にする」か「見送る」を押します。選び終わったら「完了」を押します。
+
+![akapen のレビュー画面。「禁止にする」と「見送る」を候補ごとに選べる](docs/review-screen.png)
+
+*サンプルデータを使ったレビュー画面*
+
+「禁止にする」を選んだ候補をルールに追加するには `akapen-review` スキルをインストールします。
+
+```sh
+npx skills add KuragariKurage/akapen
+```
+
+操作を終えたらエージェントに「選んだ」と伝えてください。エージェントが禁止にした候補をルールに追加します。
+
+毎週自動で実行する場合は、macOS の launchd または Linux の systemd timer を設定します。[定期実行とログインの手順](skills/akapen-review/references/scheduling.md)
+
+## `install` が変更するファイル
 
 | エージェント | ルール文書 | hook の設定 |
 |---|---|---|
@@ -108,7 +146,7 @@ akapen が登録した hook だけを入れ替え、ほかの hook や設定は�
 ルールが変わっていなければ、何度実行しても同じ結果になります。
 内容が変わったファイルは、更新前の内容を `.bak` に残します。
 
-`--dry-run` を付けると、書き込まずに差分だけを表示します。
+`--dry-run` を付けると、差分だけを出力します。
 書き込み先は `--settings` と `--doc` で変えられます。
 
 ### 設定ファイルを自分で管理している場合
@@ -122,13 +160,13 @@ dotfiles などで設定ファイルを管理しているときは、`akapen ins
 
 | コマンド | 内容 |
 |---|---|
-| `akapen init [--force]` | ルールのテンプレートをルールファイルの場所にコピーする |
+| `akapen init [--force]` | テンプレートからルールファイルを作る |
 | `akapen check [--rules PATH]` | ルールを検証し、各エントリーの `hits` が検出され、`misses` が検出されないことを確認する |
 | `akapen install --agent <claude\|codex> [--dry-run] [--settings PATH] [--doc PATH]` | ルール文書を書き、hook を登録する |
 | `akapen hook <prompt\|pre-tool\|post-edit\|stop> [--doc PATH]` | hook として標準入力の JSON を読み、結果の JSON を標準出力に書く。エラーのときは何も出力せず終了コード 0 で終わる |
 | `akapen render --output PATH [--rules PATH] [--check]` | ルールからルール文書の語の一覧を作り直す。`--check` は更新が必要なときに失敗する |
 | `akapen run [--since TIME]` | 会話ログを読み、Claude CLI で候補を判定して `candidates.json` を書く |
-| `akapen scan [--since TIME]` | `run` のうち、判定用の入力ファイルを作るところまでを行う |
+| `akapen scan [--since TIME]` | 会話ログを集計して `input.json` に保存する |
 | `akapen review [--path PATH] [--no-open] [--idle-timeout SECONDS]` | 候補を選ぶページを 127.0.0.1 で開く |
 | `akapen decisions [--path PATH]` | 禁止にして、まだルールに反映していない候補を JSON で出力する |
 | `akapen mark-applied [--path PATH] ID...` | 候補を反映済みにする |
