@@ -64,7 +64,8 @@ def test_the_real_rules_file_loads_without_validation_errors() -> None:
     assert len(rule_set.words) > 0 and len(rule_set.usages) > 0
     assert all(entry.suggestion for entry in rule_set.all)
     assert [entry.label for entry in rule_set.all if entry.level == "warn"] == [
-        "太字ラベルの箇条書き"
+        "太字ラベルの箇条書き",
+        "一文に埋もれた 3 つ以上の列挙",
     ]
 
 
@@ -91,7 +92,7 @@ def test_the_real_rules_file_loads_without_validation_errors() -> None:
         ),
         (
             '[[usage]]\nlabel = "書き方"\nsuggestion = "x"\nhits = ["例"]\n',
-            "'hits' requires 'pattern'",
+            "'hits' requires 'pattern' or 'check'",
         ),
         (
             '[[word]]\nlabel = "語"\npattern = "語"\nsuggestion = "x"\nhits = []\n',
@@ -332,3 +333,185 @@ def test_invalid_level_names_the_rule(tmp_path: Path, value: str) -> None:
     assert "word[0]" in str(error.value)
     assert "版" in str(error.value)
     assert "level" in str(error.value)
+
+
+SENTENCE_CHECK = 'check = "list-item-sentences"\n'
+RATIO_CHECK = 'check = "list-length-ratio"\n'
+REASON_PATTERN = 'reason_pattern = "ので、"\n'
+REASON_SUGGESTION = 'reason_suggestion = "Explain the reason separately"\n'
+MULTILINE_HIT = "- A。B。C。\n- D。"
+
+
+@pytest.mark.parametrize(
+    ("check", "settings", "threshold", "min_length"),
+    [
+        ("list-item-sentences", "threshold = 3\n", 3, 0),
+        ("list-length-ratio", "threshold = 4.5\nmin_length = 100\n", 4.5, 100),
+    ],
+    ids=["sentence_check", "ratio_check"],
+)
+def test_structure_checks_load_measure_options_advice_and_multiline_hits(
+    tmp_path: Path, check: str, settings: str, threshold: float, min_length: int
+) -> None:
+    # Arrange
+    path = write_rules(
+        tmp_path,
+        '[[usage]]\nlabel = "list layout"\nsuggestion = "Use shorter items"\n'
+        f'check = "{check}"\n{settings}{REASON_PATTERN}{REASON_SUGGESTION}'
+        f"hits = ['''{MULTILINE_HIT}''']\n",
+    )
+
+    # Act
+    (rule,) = load_rules(path).usages
+
+    # Assert
+    assert rule.detects
+    assert rule.check == check
+    assert rule.threshold == threshold
+    assert rule.min_length == min_length
+    assert rule.reason_pattern is not None
+    assert rule.reason_pattern.search("変更するので、説明します") is not None
+    assert rule.reason_suggestion == "Explain the reason separately"
+    assert rule.hits == (MULTILINE_HIT,)
+
+
+@pytest.mark.parametrize(
+    ("kind", "settings", "message"),
+    [
+        pytest.param("word", SENTENCE_CHECK, "only valid", id="check_in_word_rule"),
+        pytest.param(
+            "usage", 'check = "unknown"\n', "unknown check", id="unknown_check"
+        ),
+        pytest.param(
+            "usage",
+            SENTENCE_CHECK + 'pattern = "A"\n',
+            "'pattern'",
+            id="check_and_pattern",
+        ),
+        pytest.param(
+            "usage",
+            SENTENCE_CHECK + 'excludes = ["A"]\n',
+            "'excludes'",
+            id="check_with_excludes",
+        ),
+        pytest.param(
+            "usage",
+            SENTENCE_CHECK + 'filter = "standalone-noun"\n',
+            "'filter'",
+            id="check_with_filter",
+        ),
+        pytest.param(
+            "usage", SENTENCE_CHECK, "'threshold'", id="check_without_threshold"
+        ),
+        pytest.param(
+            "usage",
+            "threshold = 3\n",
+            "'threshold' requires",
+            id="threshold_without_check",
+        ),
+        pytest.param(
+            "usage",
+            SENTENCE_CHECK + "threshold = 0\n",
+            "positive number",
+            id="zero_threshold",
+        ),
+        pytest.param(
+            "usage",
+            SENTENCE_CHECK + "threshold = -1\n",
+            "positive number",
+            id="negative_threshold",
+        ),
+        pytest.param(
+            "usage",
+            SENTENCE_CHECK + 'threshold = "3"\n',
+            "positive number",
+            id="string_threshold",
+        ),
+        pytest.param(
+            "usage",
+            SENTENCE_CHECK + "threshold = true\n",
+            "positive number",
+            id="boolean_threshold",
+        ),
+        pytest.param(
+            "usage",
+            SENTENCE_CHECK + "threshold = 3\nmin_length = 1\n",
+            "'min_length'",
+            id="min_length_for_sentences",
+        ),
+        pytest.param(
+            "usage",
+            RATIO_CHECK + "threshold = 4\nmin_length = -1\n",
+            "non-negative integer",
+            id="negative_min_length",
+        ),
+        pytest.param(
+            "usage",
+            RATIO_CHECK + "threshold = 4\nmin_length = 1.5\n",
+            "non-negative integer",
+            id="fractional_min_length",
+        ),
+        pytest.param(
+            "usage",
+            SENTENCE_CHECK + "threshold = 3\n" + REASON_PATTERN,
+            "must be provided together",
+            id="reason_pattern_without_suggestion",
+        ),
+        pytest.param(
+            "usage",
+            SENTENCE_CHECK + "threshold = 3\n" + REASON_SUGGESTION,
+            "must be provided together",
+            id="reason_suggestion_without_pattern",
+        ),
+        pytest.param(
+            "usage",
+            REASON_PATTERN + REASON_SUGGESTION,
+            "requires 'check'",
+            id="reason_pair_without_check",
+        ),
+        pytest.param(
+            "usage",
+            SENTENCE_CHECK
+            + 'threshold = 3\nreason_pattern = "("\n'
+            + REASON_SUGGESTION,
+            "reason_pattern does not compile",
+            id="invalid_reason_regex",
+        ),
+    ],
+)
+def test_invalid_structure_check_settings_are_rejected_with_the_rule_location(
+    tmp_path: Path, kind: str, settings: str, message: str
+) -> None:
+    # Arrange
+    path = write_rules(
+        tmp_path,
+        f'[[{kind}]]\nlabel = "list layout"\nsuggestion = "Use shorter items"\n'
+        f'hits = ["A"]\n{settings}',
+    )
+
+    # Act
+    with pytest.raises(RulesError) as raised:
+        load_rules(path)
+
+    # Assert
+    assert f"{kind}[0] 'list layout'" in str(raised.value)
+    assert message in str(raised.value)
+
+
+def test_structure_check_without_hits_is_rejected_with_the_rule_location(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    path = write_rules(
+        tmp_path,
+        '[[usage]]\nlabel = "list layout"\nsuggestion = "Use shorter items"\n'
+        f"{SENTENCE_CHECK}threshold = 3\n",
+    )
+
+    # Act
+    with pytest.raises(RulesError) as raised:
+        load_rules(path)
+
+    # Assert
+    assert "usage[0] 'list layout'" in str(raised.value)
+    assert "'check' requires at least one 'hits' example" in str(raised.value)

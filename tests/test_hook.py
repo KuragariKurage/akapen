@@ -11,7 +11,7 @@ from support import TEMPLATE_RULES, run_hook
 
 SLACK_SEND = "mcp__plugin_slack_slack__slack_send_message"
 MESSAGE_HEADER = (
-    "禁止語が含まれています。各行の → の後にある言い換えに従って書き直してください。"
+    "修正が必要な箇所があります。各行の → に続く説明に従って書き直してください。"
 )
 PROMPT_HEADER = "日本語で書くときは次の語を使わない: "
 PREVIOUS_HITS_HEADER = (
@@ -322,6 +322,7 @@ def test_prompt_lists_every_template_word_even_without_session_history(
     assert lines[1:] == [
         "修正を勧めるルール（元の文を残してもよい）",
         "太字ラベルの箇条書き → 本文と重複するラベルは外す。期限や担当者など、項目名と値を並べるときは残してよい",
+        "一文に埋もれた 3 つ以上の列挙 → 並べる事柄が 3 つ以上あって一文が長いときは箇条書きにする。短い語の並びは読点のままでよい",
     ]
     word_list = lines[0].removeprefix(PROMPT_HEADER)
     words = word_list.split("、")

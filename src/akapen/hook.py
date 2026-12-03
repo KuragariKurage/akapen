@@ -1,27 +1,29 @@
-"""Claude Code and Codex hook: remind, block or record banned Japanese words."""
+"""Remind, block or record writing rule reports for Claude Code and Codex."""
 
 import fcntl
 import json
 import os
 import re
+import shlex
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NoReturn, TextIO
 
-from akapen.matching import Hit, find_hits, with_pattern
+from akapen.matching import Hit, detecting, find_hits
 from akapen.paths import session_dir
 from akapen.rules import Rule, RulesError, RuleSet, label_words, load_rules
 
 MODES = ("prompt", "pre-tool", "post-edit", "stop")
 PUBLISH_COMMAND = re.compile(r"\bgh\s+(pr|issue)\s+(create|edit|comment)\b")
+PUBLISH_BODY_FLAGS = {"-b", "--body"}
 POST_EDIT_FIELDS = {"Write": "content", "Edit": "new_string"}
 PATCH_FILE_HEADERS = {"*** Add File", "*** Update File", "*** Delete File"}
 DOCUMENT_SUFFIXES = {".md", ".mdx", ".markdown", ".txt", ".html", ".htm"}
 EXCLUDED_DIRECTORIES = {"node_modules", ".git", "dist", "build"}
 EXCLUDED_FILES = {"ja-banned-words.md", "review_page.html"}
 MESSAGE_HEADER = (
-    "禁止語が含まれています。各行の → の後にある言い換えに従って書き直してください。"
+    "修正が必要な箇所があります。各行の → に続く説明に従って書き直してください。"
 )
 PROMPT_HEADER = "日本語で書くときは次の語を使わない: "
 DOC_PROMPT_HEADER = "日本語で書くときは次の語を使わない（言い換えは {doc} の表）: "
@@ -49,17 +51,18 @@ def patch_document_texts(command: str) -> Iterator[str]:
     file_path: str | None = None
     added_lines: list[str] = []
     for line in lines[1:]:
-        header, separator, value = line.partition(": ")
-        if line == "*** End Patch" or (separator and header in PATCH_FILE_HEADERS):
-            if file_path and added_lines and is_document_path(file_path):
+        if file_path is not None and line.startswith("+"):
+            added_lines.append(line[1:])
+            continue
+        if added_lines:
+            if file_path and is_document_path(file_path):
                 yield "\n".join(added_lines)
-            file_path = value if header in {"*** Add File", "*** Update File"} else None
             added_lines = []
-        elif file_path is not None:
-            if header == "*** Move to" and separator:
-                file_path = value
-            elif line.startswith("+"):
-                added_lines.append(line[1:])
+        header, separator, value = line.partition(": ")
+        if separator and header in PATCH_FILE_HEADERS:
+            file_path = value if header in {"*** Add File", "*** Update File"} else None
+        elif file_path is not None and separator and header == "*** Move to":
+            file_path = value
 
 
 def post_edit_texts(tool_name: str, tool_input: dict[str, object]) -> Iterator[str]:
@@ -160,8 +163,40 @@ def stop_text(payload: dict[str, object]) -> str:
     return "\n".join(messages or ())
 
 
+def literal_publish_body(command: str) -> str | None:
+    if (publication := PUBLISH_COMMAND.search(command)) is None:
+        return None
+    args = shlex.shlex(command[publication.end() :], posix=True, punctuation_chars=True)
+    args.whitespace_split = True
+    try:
+        for argument in args:
+            if argument and all(char in args.punctuation_chars for char in argument):
+                break
+            flag, equals, value = argument.partition("=")
+            if flag in PUBLISH_BODY_FLAGS:
+                body = value if equals else next(args, "")
+                if not body.startswith(("$", "`")):
+                    return body
+                break
+    except ValueError:
+        return None
+    return None
+
+
+def command_hits(
+    text: str, rules: tuple[Rule, ...], usage_rules: tuple[Rule, ...]
+) -> list[Hit]:
+    checks = tuple(rule for rule in usage_rules if rule.check is not None)
+    if not checks or (body := literal_publish_body(text)) is None:
+        return find_hits(text, rules=rules, usage_rules=usage_rules)
+    patterns = tuple(rule for rule in usage_rules if rule.pattern is not None)
+    wording_hits = find_hits(text, rules=rules, usage_rules=patterns)
+    structure_hits = find_hits(body, rules=(), usage_rules=checks)
+    return sorted((*wording_hits, *structure_hits), key=lambda hit: hit.line)
+
+
 def collect_hits(mode: str, payload: dict[str, object], rule_set: RuleSet) -> list[Hit]:
-    rules, usage_rules = with_pattern(rule_set.words), with_pattern(rule_set.usages)
+    rules, usage_rules = detecting(rule_set.words), detecting(rule_set.usages)
     if mode == "stop":
         return find_hits(stop_text(payload), rules=rules, usage_rules=usage_rules)
 
@@ -172,6 +207,10 @@ def collect_hits(mode: str, payload: dict[str, object], rule_set: RuleSet) -> li
         texts = post_edit_texts(tool_name, tool_input)
     elif mode == "pre-tool":
         texts = pre_tool_texts(tool_name, tool_input)
+        if tool_name == "Bash":
+            return [
+                hit for text in texts for hit in command_hits(text, rules, usage_rules)
+            ]
     else:
         return []
     return [
@@ -190,7 +229,10 @@ def format_reason(hits: list[Hit], rule_set: RuleSet, doc: str | None) -> str:
     lines = [MESSAGE_HEADER]
     for hit in hits:
         detail = f"- 「{hit.matched}」 L{hit.line}: {hit.excerpt}"
-        if suggestion := suggestion_for.get(hit.label):
+        suggestion = (
+            hit.advice if hit.advice is not None else suggestion_for.get(hit.label)
+        )
+        if suggestion:
             detail += f" → {suggestion}"
         lines.append(detail)
     if doc:

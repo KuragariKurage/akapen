@@ -10,8 +10,23 @@ from akapen.paths import rules_path
 
 KINDS = ("word", "usage")
 KNOWN_FILTERS = frozenset({"standalone-noun"})
+KNOWN_CHECKS = frozenset({"list-item-sentences", "list-length-ratio"})
 ALLOWED_KEYS = frozenset(
-    {"level", "label", "pattern", "excludes", "filter", "suggestion", "hits", "misses"}
+    {
+        "level",
+        "label",
+        "pattern",
+        "excludes",
+        "filter",
+        "suggestion",
+        "hits",
+        "misses",
+        "check",
+        "threshold",
+        "min_length",
+        "reason_pattern",
+        "reason_suggestion",
+    }
 )
 QUALIFIER = re.compile(r"（[^）]*）")
 
@@ -31,6 +46,15 @@ class Rule:
     hits: tuple[str, ...] = ()
     misses: tuple[str, ...] = ()
     level: Literal["error", "warn"] = "error"
+    check: str | None = None
+    threshold: float | None = None
+    min_length: int = 0
+    reason_pattern: re.Pattern[str] | None = None
+    reason_suggestion: str | None = None
+
+    @property
+    def detects(self) -> bool:
+        return self.pattern is not None or self.check is not None
 
 
 @dataclass(frozen=True)
@@ -72,14 +96,16 @@ def string_list(entry: dict[str, object], key: str, where: str) -> tuple[str, ..
     return tuple(value)
 
 
-def compile_pattern(entry: dict[str, object], where: str) -> re.Pattern[str] | None:
-    if "pattern" not in entry:
+def compile_pattern(
+    entry: dict[str, object], where: str, key: str = "pattern"
+) -> re.Pattern[str] | None:
+    if key not in entry:
         return None
-    source = required_string(entry, "pattern", where)
+    source = required_string(entry, key, where)
     try:
         return re.compile(source)
     except re.error as error:
-        raise RulesError(f"{where}: pattern does not compile: {error}") from error
+        raise RulesError(f"{where}: {key} does not compile: {error}") from error
 
 
 def parse_filter(entry: dict[str, object], where: str) -> str | None:
@@ -89,6 +115,56 @@ def parse_filter(entry: dict[str, object], where: str) -> str | None:
     if name not in KNOWN_FILTERS:
         raise RulesError(f"{where}: unknown filter '{name}'")
     return name
+
+
+def parse_check(
+    entry: dict[str, object], kind: str, where: str
+) -> tuple[str | None, float | None, int]:
+    if "check" not in entry:
+        if "threshold" in entry:
+            raise RulesError(f"{where}: 'threshold' requires 'check'")
+        if "min_length" in entry:
+            raise RulesError(f"{where}: 'min_length' requires 'list-length-ratio'")
+        return None, None, 0
+    if kind != "usage":
+        raise RulesError(f"{where}: 'check' is only valid in usage rules")
+    name = required_string(entry, "check", where)
+    if name not in KNOWN_CHECKS:
+        raise RulesError(f"{where}: unknown check '{name}'")
+    for key in ("pattern", "excludes", "filter"):
+        if key in entry:
+            raise RulesError(f"{where}: '{key}' cannot be used with 'check'")
+    threshold = entry.get("threshold")
+    if (
+        not isinstance(threshold, (int, float))
+        or isinstance(threshold, bool)
+        or not threshold > 0
+    ):
+        raise RulesError(f"{where}: 'threshold' must be a positive number")
+    if "min_length" in entry and name != "list-length-ratio":
+        raise RulesError(f"{where}: 'min_length' requires 'list-length-ratio'")
+    min_length = entry.get("min_length", 0)
+    if type(min_length) is not int or min_length < 0:
+        raise RulesError(f"{where}: 'min_length' must be a non-negative integer")
+    return name, threshold, min_length
+
+
+def parse_reason(
+    entry: dict[str, object], check: str | None, where: str
+) -> tuple[re.Pattern[str] | None, str | None]:
+    has_pattern = "reason_pattern" in entry
+    if has_pattern != ("reason_suggestion" in entry):
+        raise RulesError(
+            f"{where}: 'reason_pattern' and 'reason_suggestion' must be provided together"
+        )
+    if not has_pattern:
+        return None, None
+    if check is None:
+        raise RulesError(f"{where}: 'reason_pattern' requires 'check'")
+    return (
+        compile_pattern(entry, where, "reason_pattern"),
+        required_string(entry, "reason_suggestion", where),
+    )
 
 
 def parse_rule(kind: str, index: int, entry: object) -> Rule:
@@ -102,12 +178,17 @@ def parse_rule(kind: str, index: int, entry: object) -> Rule:
     level = entry.get("level", "error")
     if level not in ("error", "warn"):
         raise RulesError(f"{where}: 'level' must be 'error' or 'warn'")
+    check, threshold, min_length = parse_check(entry, kind, where)
+    reason_pattern, reason_suggestion = parse_reason(entry, check, where)
     pattern = compile_pattern(entry, where)
     hits = string_list(entry, "hits", where)
-    if pattern is None and hits:
-        raise RulesError(f"{where}: 'hits' requires 'pattern'")
-    if pattern is not None and not hits:
-        raise RulesError(f"{where}: 'pattern' requires at least one 'hits' example")
+    detector = (
+        "check" if check is not None else "pattern" if pattern is not None else None
+    )
+    if detector is None and hits:
+        raise RulesError(f"{where}: 'hits' requires 'pattern' or 'check'")
+    if detector is not None and not hits:
+        raise RulesError(f"{where}: '{detector}' requires at least one 'hits' example")
     return Rule(
         kind=kind,
         label=label,
@@ -118,6 +199,11 @@ def parse_rule(kind: str, index: int, entry: object) -> Rule:
         filter=parse_filter(entry, where),
         hits=hits,
         misses=string_list(entry, "misses", where),
+        check=check,
+        threshold=threshold,
+        min_length=min_length,
+        reason_pattern=reason_pattern,
+        reason_suggestion=reason_suggestion,
     )
 
 

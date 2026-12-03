@@ -1,9 +1,19 @@
-"""Find banned words in Markdown or HTML text while skipping code, quotes and URLs."""
+"""Report wording and list structure issues in document text."""
 
 import re
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
 
+from akapen.lists import ListItem, read_lists, reader_length, sentence_count
+from akapen.markup import (
+    BARE_URL,
+    FENCE_LINE,
+    HTML_MARKUP,
+    INLINE_CODE,
+    QUOTED_LINE,
+    ignored_end,
+)
 from akapen.rules import Rule
 
 
@@ -13,6 +23,7 @@ class Hit:
     label: str
     matched: str
     excerpt: str
+    advice: str | None = None
 
 
 STANDALONE_NOUN = "standalone-noun"
@@ -35,72 +46,17 @@ JAPANESE_QUOTES = re.compile("[「」『』]")
 QUOTE_OPENERS = {"」": "「", "』": "『"}
 MAX_QUOTE_LENGTH = 8
 
-HTML_MARKUP = re.compile(
-    r"<!--.*?(?:-->|\Z)"
-    r"""|<(?:!|(?P<closing>/)?(?P<tag>[a-z][a-z0-9:_-]*)(?=[\s/>]))"""
-    r"""(?:[^"'<>]|"[^"]*"|'[^']*')*>""",
-    re.IGNORECASE | re.DOTALL,
-)
-URL_CHAR = r"""[^\s<>()\[\]{}"'`、。〈〉「」『』【】]"""
 IGNORED_MARKUP = re.compile(
-    r"^[^\S\n]*>[^\n]*"
-    r"|^[ \t]*(?P<fence>`{3,}(?![^\n]*`)|~{3,})[^\n]*"
+    rf"{QUOTED_LINE}|{FENCE_LINE}"
     r"|(?P<escaped>\\[\\`])"
-    r"|(?<!`)(?P<ticks>`+)(?!`)"
-    r"(?:[^\n]|\n(?![ \t]*(?:\n|>|`{3,}|~{3,})))*?"
-    r"(?<!`)(?P=ticks)(?!`)"
-    r"|(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*://|www\.)"
-    rf"(?:{URL_CHAR}|\({URL_CHAR}*\)|\[{URL_CHAR}*\])+"
+    rf"|{INLINE_CODE}"
+    rf"|{BARE_URL}"
     rf"|{HTML_MARKUP.pattern}",
     re.IGNORECASE | re.MULTILINE | re.DOTALL,
 )
-RAW_HTML_END = {
-    tag: re.compile(rf"</{tag}\s*>", re.IGNORECASE) for tag in ("script", "style")
-}
 NON_NEWLINE = re.compile(r"[^\n]")
 VISIBLE_TEXT = re.compile(r"[^\x00]+")
 EXCERPT_LENGTH = 40
-
-
-def opens_element(markup: re.Match[str]) -> bool:
-    return markup["closing"] is None and not markup[0].endswith("/>")
-
-
-def html_element_end(text: str, tag: str, offset: int) -> int:
-    if tag in RAW_HTML_END:
-        closing = RAW_HTML_END[tag].search(text, offset)
-        return closing.end() if closing else len(text)
-
-    depth = 1
-    while markup := HTML_MARKUP.search(text, offset):
-        current_tag = (markup["tag"] or "").lower()
-        offset = markup.end()
-        if current_tag == tag:
-            if markup["closing"]:
-                depth -= 1
-                if depth == 0:
-                    return offset
-            elif opens_element(markup):
-                depth += 1
-        elif current_tag in RAW_HTML_END and opens_element(markup):
-            offset = html_element_end(text, current_tag, offset)
-    return len(text)
-
-
-def ignored_end(text: str, markup: re.Match[str]) -> int:
-    fence = markup["fence"]
-    if fence:
-        marker = re.escape(fence[0])
-        closing_fence = re.compile(
-            rf"^[ \t]*{marker}{{{len(fence)},}}[ \t]*$", re.MULTILINE
-        )
-        closing = closing_fence.search(text, markup.end())
-        return closing.end() if closing else len(text)
-
-    tag = (markup["tag"] or "").lower()
-    if tag in {"script", "style", "pre", "code"} and opens_element(markup):
-        return html_element_end(text, tag, markup.end())
-    return markup.end()
 
 
 def mask_markup(text: str) -> str:
@@ -190,8 +146,44 @@ def line_hits(
     return [hit for _, hit in sorted(hits, key=lambda entry: entry[0])]
 
 
-def with_pattern(rules: tuple[Rule, ...]) -> tuple[Rule, ...]:
-    return tuple(entry for entry in rules if entry.pattern is not None)
+def detecting(rules: tuple[Rule, ...]) -> tuple[Rule, ...]:
+    return tuple(entry for entry in rules if entry.detects)
+
+
+def structure_hit(rule: Rule, item: ListItem, matched: str) -> Hit:
+    advice = None
+    if rule.reason_pattern is not None and rule.reason_pattern.search(item.visible):
+        advice = rule.reason_suggestion
+    return Hit(item.line, rule.label, matched, item.text[:EXCERPT_LENGTH], advice)
+
+
+def ratio_hit(items: tuple[ListItem, ...], rule: Rule, threshold: float) -> Hit | None:
+    lengths = tuple(
+        (item, length) for item in items if (length := reader_length(item)) > 0
+    )
+    if len(lengths) < 2:
+        return None
+    longest_item, longest = max(lengths, key=lambda pair: pair[1])
+    if longest < rule.min_length:
+        return None
+    shortest = min(length for _, length in lengths)
+    ratio = longest / shortest
+    if ratio < threshold:
+        return None
+    return structure_hit(rule, longest_item, f"{ratio:.1f} 倍")
+
+
+def list_hits(items: tuple[ListItem, ...], rule: Rule) -> Iterator[Hit]:
+    if (threshold := rule.threshold) is None:
+        return
+    if rule.check == "list-item-sentences":
+        for item in items:
+            if (count := sentence_count(item)) >= threshold:
+                yield structure_hit(rule, item, f"{count} 文")
+    elif rule.check == "list-length-ratio" and (
+        hit := ratio_hit(items, rule, threshold)
+    ):
+        yield hit
 
 
 def find_hits(
@@ -201,12 +193,23 @@ def find_hits(
     usage_rules: tuple[Rule, ...],
 ) -> list[Hit]:
     source = text.replace("\r\n", "\n").replace("\r", "\n")
+    masked = mask_markup(source)
     active_rules = (*rules, *usage_rules)
-    return [
+    hits = [
         hit
         for number, (line, visible) in enumerate(
-            zip(source.split("\n"), mask_markup(source).split("\n"), strict=True),
+            zip(source.split("\n"), masked.split("\n"), strict=True),
             start=1,
         )
         for hit in line_hits(line, visible, number, active_rules)
     ]
+    checks = tuple(rule for rule in usage_rules if rule.check is not None)
+    if not checks:
+        return hits
+    hits.extend(
+        hit
+        for items in read_lists(source, masked)
+        for rule in checks
+        for hit in list_hits(items, rule)
+    )
+    return sorted(hits, key=lambda hit: hit.line)
