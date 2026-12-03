@@ -32,7 +32,7 @@ LIST_MARKER = re.compile(
 )
 BRACKET_PAIRS = {"）": "（", ")": "(", "」": "「", "』": "『"}
 BRACKETS = re.compile("[（）()「」『』]")
-SENTENCE_MARK = re.compile("[。？！?!]")
+SENTENCE_END = re.compile("[。？！?!]+")
 READER_MARKUP = re.compile(
     rf"{QUOTED_LINE}|{FENCE_LINE}|{INLINE_CODE}"
     r"|\[(?P<label>[^\[\]\n]*)\]\("
@@ -148,9 +148,9 @@ def sentence_count(item: ListItem) -> int:
     parts.append(item.visible[offset:])
     text = "".join(parts)
     count = last = 0
-    for mark in SENTENCE_MARK.finditer(text):
+    for end in SENTENCE_END.finditer(text):
         count += 1
-        last = mark.end()
+        last = end.end()
     trailing = bool(text[last:].replace("\0", "").strip())
     if count or trailing:
         return count + trailing

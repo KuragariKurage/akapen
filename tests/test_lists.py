@@ -121,6 +121,49 @@ def test_items_count_visible_sentence_marks_and_trailing_text(
 @pytest.mark.parametrize(
     "content",
     [
+        pytest.param("A？！B。", id="fullwidth_mixed_marks"),
+        pytest.param("A!?B。", id="ascii_mixed_marks"),
+        pytest.param("A？？B。", id="repeated_question_marks"),
+    ],
+)
+def test_an_item_with_adjacent_question_and_exclamation_marks_counts_two_sentences(
+    content: str,
+) -> None:
+    # Arrange
+    ((item,),) = lists(f"- {content}")
+
+    # Act
+    count = sentence_count(item)
+
+    # Assert
+    assert count == 2
+
+
+def test_repeated_periods_and_trailing_text_count_as_three_sentences() -> None:
+    # Arrange
+    ((item,),) = lists("- A。。B。C")
+
+    # Act
+    count = sentence_count(item)
+
+    # Assert
+    assert count == 3
+
+
+def test_an_item_with_three_marks_separated_by_text_counts_three_sentences() -> None:
+    # Arrange
+    ((item,),) = lists("- A！B？C。")
+
+    # Act
+    count = sentence_count(item)
+
+    # Assert
+    assert count == 3
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
         pytest.param("選択肢は`A。B！`の二つ", id="code_span"),
         pytest.param("`A。B！`", id="code_span_only"),
         pytest.param("選択肢は（A。B！）の二つ", id="fullwidth_parentheses"),
