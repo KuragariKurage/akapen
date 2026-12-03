@@ -4,6 +4,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from akapen.lists import BARE_URL, HTML_MARKUP
 from akapen.rules import Rule
 
 
@@ -35,13 +36,6 @@ JAPANESE_QUOTES = re.compile("[「」『』]")
 QUOTE_OPENERS = {"」": "「", "』": "『"}
 MAX_QUOTE_LENGTH = 8
 
-HTML_MARKUP = re.compile(
-    r"<!--.*?(?:-->|\Z)"
-    r"""|<(?:!|(?P<closing>/)?(?P<tag>[a-z][a-z0-9:_-]*)(?=[\s/>]))"""
-    r"""(?:[^"'<>]|"[^"]*"|'[^']*')*>""",
-    re.IGNORECASE | re.DOTALL,
-)
-URL_CHAR = r"""[^\s<>()\[\]{}"'`、。〈〉「」『』【】]"""
 IGNORED_MARKUP = re.compile(
     r"^[^\S\n]*>[^\n]*"
     r"|^[ \t]*(?P<fence>`{3,}(?![^\n]*`)|~{3,})[^\n]*"
@@ -49,8 +43,7 @@ IGNORED_MARKUP = re.compile(
     r"|(?<!`)(?P<ticks>`+)(?!`)"
     r"(?:[^\n]|\n(?![ \t]*(?:\n|>|`{3,}|~{3,})))*?"
     r"(?<!`)(?P=ticks)(?!`)"
-    r"|(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*://|www\.)"
-    rf"(?:{URL_CHAR}|\({URL_CHAR}*\)|\[{URL_CHAR}*\])+"
+    rf"|{BARE_URL}"
     rf"|{HTML_MARKUP.pattern}",
     re.IGNORECASE | re.MULTILINE | re.DOTALL,
 )
