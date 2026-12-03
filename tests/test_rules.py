@@ -64,7 +64,8 @@ def test_the_real_rules_file_loads_without_validation_errors() -> None:
     assert len(rule_set.words) > 0 and len(rule_set.usages) > 0
     assert all(entry.suggestion for entry in rule_set.all)
     assert [entry.label for entry in rule_set.all if entry.level == "warn"] == [
-        "太字ラベルの箇条書き"
+        "太字ラベルの箇条書き",
+        "一文に埋もれた 3 つ以上の列挙",
     ]
 
 

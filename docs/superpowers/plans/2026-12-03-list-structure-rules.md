@@ -48,10 +48,11 @@ Interface contract —
 ```python
 @dataclass(frozen=True)
 class ListItem:
-    line: int      # 1-based line of the marker
+    line: int  # 1-based line of the marker
     ordered: bool
-    text: str      # source text without marker and task checkbox; continuation lines joined with "\n"
-    visible: str   # the same span taken from the masked text
+    text: str  # source text without marker and task checkbox; continuation lines joined with "\n"
+    visible: str  # the same span taken from the masked text
+
 
 def read_lists(source: str, masked: str) -> list[tuple[ListItem, ...]]: ...
 def sentence_count(item: ListItem) -> int: ...
@@ -100,8 +101,8 @@ Interface contract — `format_reason` prints `hit.advice` after the arrow when 
 
 Work in `src/akapen/data/templates/rules.toml`, `src/akapen/data/templates/ja-banned-words.md`, `README.md`, `tests/test_matching.py`, `tests/test_templates.py`, `tests/test_list_structure_example.py` (new).
 
-- [ ] Add tests: `rule_examples` in `tests/test_matching.py` also yields the examples of `check` rules, so every shipped `hits` and `misses` example is exercised; the document template contains the heading `## 情報の関係と書き方` before `<!-- generated:usages -->`; `akapen render` into a copy of the template lists the three new labels with their levels. In `tests/test_list_structure_example.py`, write the stand-in document described at the end of the design's acceptance section on a generic subject and assert with the template rules: items 1 and 6 are reported with `5 文`, item 1 carries the reason advice, the list is reported once for unevenness at item 1, and the five-step procedure gives no report.
-- [ ] Run `uv run pytest tests/test_matching.py tests/test_templates.py tests/test_list_structure_example.py`. Expect failures.
-- [ ] Append the three entries from the design to the rules template, each with `hits` and `misses` (multi-line strings for the two `check` rules; include a two-sentence item and an even list as `misses`). Add the fixed section to the document template and regenerate its usage table with `uv run akapen render --rules src/akapen/data/templates/rules.toml --output src/akapen/data/templates/ja-banned-words.md`. In the README section on rule editing, describe `check`, `threshold`, `min_length`, the `reason_` pair, the two measures and the three shipped rules, in Japanese, without the words the rule document bans.
-- [ ] Run `uv run akapen check --rules src/akapen/data/templates/rules.toml` and require every example to behave as declared. Run `uv run ruff check . && uv run ruff format --check . && uv run ty check src/ && uv run pytest` and require all four to pass.
-- [ ] Commit: `feat: ship list structure rules and layout guidance`.
+- [x] Add tests: `rule_examples` in `tests/test_matching.py` also yields the examples of `check` rules, so every shipped `hits` and `misses` example is exercised; the document template contains the heading `## 情報の関係と書き方` before `<!-- generated:usages -->`; `akapen render` into a copy of the template lists the three new labels with their levels. In `tests/test_list_structure_example.py`, write the stand-in document described at the end of the design's acceptance section on a generic subject and assert with the template rules: items 1 and 6 are reported with `5 文`, item 1 carries the reason advice, the list is reported once for unevenness at item 1, and the five-step procedure gives no report.
+- [x] Run `uv run pytest tests/test_matching.py tests/test_templates.py tests/test_list_structure_example.py`. Expect failures.
+- [x] Append the three entries from the design to the rules template, each with `hits` and `misses` (multi-line strings for the two `check` rules; include a two-sentence item and an even list as `misses`). Add the fixed section to the document template and regenerate its usage table with `uv run akapen render --rules src/akapen/data/templates/rules.toml --output src/akapen/data/templates/ja-banned-words.md`. In the README section on rule editing, describe `check`, `threshold`, `min_length`, the `reason_` pair, the two measures and the three shipped rules, in Japanese, without the words the rule document bans.
+- [x] Run `uv run akapen check --rules src/akapen/data/templates/rules.toml` and require every example to behave as declared. Run `uv run ruff check . && uv run ruff format --check . && uv run ty check src/ && uv run pytest` and require all four to pass.
+- [x] Commit: `feat: ship list structure rules and layout guidance`.

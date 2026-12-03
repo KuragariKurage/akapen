@@ -32,7 +32,7 @@ def rule_examples(key: str) -> list[tuple[str, str]]:
         (entry["label"], sentence)
         for kind in ("word", "usage")
         for entry in data.get(kind, [])
-        if "pattern" in entry
+        if "pattern" in entry or "check" in entry
         for sentence in entry.get(key, [])
     ]
 

@@ -322,6 +322,7 @@ def test_prompt_lists_every_template_word_even_without_session_history(
     assert lines[1:] == [
         "修正を勧めるルール（元の文を残してもよい）",
         "太字ラベルの箇条書き → 本文と重複するラベルは外す。期限や担当者など、項目名と値を並べるときは残してよい",
+        "一文に埋もれた 3 つ以上の列挙 → 並べる事柄が 3 つ以上あって一文が長いときは箇条書きにする。短い語の並びは読点のままでよい",
     ]
     word_list = lines[0].removeprefix(PROMPT_HEADER)
     words = word_list.split("、")
