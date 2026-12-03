@@ -11,7 +11,7 @@ from support import TEMPLATE_RULES, run_hook
 
 SLACK_SEND = "mcp__plugin_slack_slack__slack_send_message"
 MESSAGE_HEADER = (
-    "禁止語が含まれています。各行の → の後にある言い換えに従って書き直してください。"
+    "修正が必要な箇所があります。各行の → に続く説明に従って書き直してください。"
 )
 PROMPT_HEADER = "日本語で書くときは次の語を使わない: "
 PREVIOUS_HITS_HEADER = (
