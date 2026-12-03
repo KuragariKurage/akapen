@@ -5,17 +5,14 @@ import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from akapen.lists import (
+from akapen.lists import ListItem, read_lists, reader_length, sentence_count
+from akapen.markup import (
     BARE_URL,
     FENCE_LINE,
     HTML_MARKUP,
     INLINE_CODE,
     QUOTED_LINE,
-    ListItem,
     ignored_end,
-    read_lists,
-    reader_length,
-    sentence_count,
 )
 from akapen.rules import Rule
 
