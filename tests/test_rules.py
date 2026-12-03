@@ -386,7 +386,7 @@ def test_structure_checks_load_measure_options_advice_and_multiline_hits(
             "usage",
             SENTENCE_CHECK + 'pattern = "A"\n',
             "'pattern'",
-            id="check_with_pattern",
+            id="check_and_pattern",
         ),
         pytest.param(
             "usage",

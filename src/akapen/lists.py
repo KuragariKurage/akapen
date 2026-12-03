@@ -14,6 +14,16 @@ BARE_URL = (
     r"(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*://|www\.)"
     rf"(?:{URL_CHAR}|\({URL_CHAR}*\)|\[{URL_CHAR}*\])+"
 )
+RAW_HTML_END = {
+    tag: re.compile(rf"</{tag}\s*>", re.IGNORECASE) for tag in ("script", "style")
+}
+QUOTED_LINE = r"^[^\S\n]*>[^\n]*"
+FENCE_LINE = r"^[ \t]*(?P<fence>`{3,}(?![^\n]*`)|~{3,})[^\n]*"
+INLINE_CODE = (
+    r"(?<!`)(?P<ticks>`+)(?!`)"
+    r"(?P<code>(?:[^\n]|\n(?![ \t]*(?:\n|>|`{3,}|~{3,})))*?)"
+    r"(?<!`)(?P=ticks)(?!`)"
+)
 TAB_WIDTH = 4
 INDENT = " \t"
 LIST_MARKER = re.compile(
@@ -24,12 +34,12 @@ BRACKET_PAIRS = {"）": "（", ")": "(", "」": "「", "』": "『"}
 BRACKETS = re.compile("[（）()「」『』]")
 SENTENCE_MARK = re.compile("[。？！?!]")
 READER_MARKUP = re.compile(
-    r"(?<!`)(?P<ticks>`+)(?!`)(?P<code>.*?)(?<!`)(?P=ticks)(?!`)"
+    rf"{QUOTED_LINE}|{FENCE_LINE}|{INLINE_CODE}"
     r"|\[(?P<label>[^\[\]\n]*)\]\("
     rf"|{BARE_URL}|{HTML_MARKUP.pattern}",
-    re.IGNORECASE | re.DOTALL,
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
 )
-TARGET_MARK = re.compile(r"\\.|[()]", re.DOTALL)
+TARGET_MARK = re.compile(r"\\.|<[^<>\n]*>|[()]", re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -38,6 +48,47 @@ class ListItem:
     ordered: bool
     text: str
     visible: str
+
+
+def opens_element(markup: re.Match[str]) -> bool:
+    return markup["closing"] is None and not markup[0].endswith("/>")
+
+
+def html_element_end(text: str, tag: str, offset: int) -> int:
+    if tag in RAW_HTML_END:
+        closing = RAW_HTML_END[tag].search(text, offset)
+        return closing.end() if closing else len(text)
+
+    depth = 1
+    while markup := HTML_MARKUP.search(text, offset):
+        current_tag = (markup["tag"] or "").lower()
+        offset = markup.end()
+        if current_tag == tag:
+            if markup["closing"]:
+                depth -= 1
+                if depth == 0:
+                    return offset
+            elif opens_element(markup):
+                depth += 1
+        elif current_tag in RAW_HTML_END and opens_element(markup):
+            offset = html_element_end(text, current_tag, offset)
+    return len(text)
+
+
+def ignored_end(text: str, markup: re.Match[str]) -> int:
+    fence = markup["fence"]
+    if fence:
+        marker = re.escape(fence[0])
+        closing_fence = re.compile(
+            rf"^[ \t]*{marker}{{{len(fence)},}}[ \t]*$", re.MULTILINE
+        )
+        closing = closing_fence.search(text, markup.end())
+        return closing.end() if closing else len(text)
+
+    tag = (markup["tag"] or "").lower()
+    if tag in {"script", "style", "pre", "code"} and opens_element(markup):
+        return html_element_end(text, tag, markup.end())
+    return markup.end()
 
 
 def read_lists(source: str, masked: str) -> list[tuple[ListItem, ...]]:
@@ -100,7 +151,10 @@ def sentence_count(item: ListItem) -> int:
     for mark in SENTENCE_MARK.finditer(text):
         count += 1
         last = mark.end()
-    return count + bool(text[last:].replace("\0", "").strip())
+    trailing = bool(text[last:].replace("\0", "").strip())
+    if count or trailing:
+        return count + trailing
+    return int(reader_length(item) > 0)
 
 
 def link_end(text: str, offset: int) -> int | None:
@@ -130,5 +184,7 @@ def reader_length(item: ListItem) -> int:
             else:
                 parts.append(match["label"])
                 offset = end
+        else:
+            offset = ignored_end(item.text, match)
     parts.append(item.text[offset:])
     return sum(len(line.strip()) for line in "".join(parts).split("\n"))

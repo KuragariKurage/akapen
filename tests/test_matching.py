@@ -509,3 +509,24 @@ def test_crlf_and_lf_produce_the_same_reports_in_line_order() -> None:
     # Assert
     assert [(hit.line, hit.matched) for hit in lf] == [(3, "3 文"), (8, "4.0 倍")]
     assert crlf == lf
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param(f"  > - {'X' * 150}", id="quoted_list"),
+        pytest.param(f"  ~~~\n  - {'X' * 150}\n  ~~~", id="fenced_list"),
+        pytest.param(f"  <pre>\n  - {'X' * 150}\n  </pre>", id="html_code_block"),
+    ],
+)
+def test_an_indented_code_or_quoted_list_does_not_make_its_parent_list_uneven(
+    block: str,
+) -> None:
+    # Arrange
+    text = f"- First\n{block}\n- Other"
+
+    # Act
+    hits = find_hits(text, rules=(), usage_rules=(RATIO_RULE,))
+
+    # Assert
+    assert hits == []

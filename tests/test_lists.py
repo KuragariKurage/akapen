@@ -119,20 +119,21 @@ def test_items_count_visible_sentence_marks_and_trailing_text(
 
 
 @pytest.mark.parametrize(
-    "span",
+    "content",
     [
-        pytest.param("`A。B！`", id="code_span"),
-        pytest.param("（A。B！）", id="fullwidth_parentheses"),
-        pytest.param("(A。B！)", id="parentheses"),
-        pytest.param("「A。B！」", id="single_quotes"),
-        pytest.param("『A。B！』", id="double_quotes"),
+        pytest.param("選択肢は`A。B！`の二つ", id="code_span"),
+        pytest.param("`A。B！`", id="code_span_only"),
+        pytest.param("選択肢は（A。B！）の二つ", id="fullwidth_parentheses"),
+        pytest.param("選択肢は(A。B！)の二つ", id="parentheses"),
+        pytest.param("選択肢は「A。B！」の二つ", id="single_quotes"),
+        pytest.param("選択肢は『A。B！』の二つ", id="double_quotes"),
     ],
 )
 def test_an_item_with_sentence_marks_only_in_code_brackets_or_quotes_counts_once(
-    span: str,
+    content: str,
 ) -> None:
     # Arrange
-    ((item,),) = lists(f"- 選択肢は{span}の二つ")
+    ((item,),) = lists(f"- {content}")
 
     # Act
     count = sentence_count(item)
@@ -165,11 +166,20 @@ def test_a_quote_continuing_on_the_next_line_hides_its_sentence_marks() -> None:
     assert count == 1
 
 
-def test_a_link_with_a_long_relative_target_adds_only_its_five_label_characters() -> (
-    None
-):
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param("./docs/long/path.md", id="plain_relative_target"),
+        pytest.param(
+            "<./docs/long/path(.md>", id="angle_delimited_target_with_parenthesis"
+        ),
+    ],
+)
+def test_a_link_with_a_long_relative_target_adds_only_its_five_label_characters(
+    target: str,
+) -> None:
     # Arrange
-    ((item,),) = lists("- [guide](./docs/long/path.md)")
+    ((item,),) = lists(f"- [guide]({target})")
 
     # Act
     length = reader_length(item)

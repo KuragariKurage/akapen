@@ -192,11 +192,18 @@ def test_edit_reports_the_reason_suggestion_when_the_item_contains_a_reason_mark
     ]
 
 
+@pytest.mark.parametrize(
+    ("prefix", "line"),
+    [
+        pytest.param("Notes\n\n", 3, id="list_after_intro"),
+        pytest.param("", 1, id="list_at_start"),
+    ],
+)
 def test_publication_with_a_structure_report_and_a_banned_word_is_denied_with_both(
-    structure_rules: Path,
+    structure_rules: Path, prefix: str, line: int
 ) -> None:
     # Arrange
-    body = "Notes\n\n- The required field is set。全員に知らせる。返事を待つ。\n"
+    body = f"{prefix}- The required field is set。全員に知らせる。返事を待つ。"
     command = {"command": f"gh pr create --body '{body}'"}
 
     # Act
@@ -206,8 +213,21 @@ def test_publication_with_a_structure_report_and_a_banned_word_is_denied_with_bo
     decision = json.loads(output)["hookSpecificOutput"]
     assert decision["permissionDecision"] == "deny"
     reason = decision["permissionDecisionReason"]
-    assert "「required」 L3:" in reason
-    assert "「3 文」 L3:" in reason
+    assert f"「required」 L{line}:" in reason
+    assert f"「3 文」 L{line}:" in reason
+
+
+def test_publication_of_a_two_sentence_item_ignores_the_shell_closing_quote(
+    structure_rules: Path,
+) -> None:
+    # Arrange
+    command = {"command": "gh pr create --body='Notes\n\n- A。B。'"}
+
+    # Act
+    output = run_tool_hook("pre-tool", "Bash", command, structure_rules)
+
+    # Assert
+    assert output == ""
 
 
 def test_stop_with_a_three_sentence_item_reminds_once_on_the_next_prompt(

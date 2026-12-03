@@ -7,8 +7,12 @@ from dataclasses import dataclass
 
 from akapen.lists import (
     BARE_URL,
+    FENCE_LINE,
     HTML_MARKUP,
+    INLINE_CODE,
+    QUOTED_LINE,
     ListItem,
+    ignored_end,
     read_lists,
     reader_length,
     sentence_count,
@@ -46,63 +50,16 @@ QUOTE_OPENERS = {"」": "「", "』": "『"}
 MAX_QUOTE_LENGTH = 8
 
 IGNORED_MARKUP = re.compile(
-    r"^[^\S\n]*>[^\n]*"
-    r"|^[ \t]*(?P<fence>`{3,}(?![^\n]*`)|~{3,})[^\n]*"
+    rf"{QUOTED_LINE}|{FENCE_LINE}"
     r"|(?P<escaped>\\[\\`])"
-    r"|(?<!`)(?P<ticks>`+)(?!`)"
-    r"(?:[^\n]|\n(?![ \t]*(?:\n|>|`{3,}|~{3,})))*?"
-    r"(?<!`)(?P=ticks)(?!`)"
+    rf"|{INLINE_CODE}"
     rf"|{BARE_URL}"
     rf"|{HTML_MARKUP.pattern}",
     re.IGNORECASE | re.MULTILINE | re.DOTALL,
 )
-RAW_HTML_END = {
-    tag: re.compile(rf"</{tag}\s*>", re.IGNORECASE) for tag in ("script", "style")
-}
 NON_NEWLINE = re.compile(r"[^\n]")
 VISIBLE_TEXT = re.compile(r"[^\x00]+")
 EXCERPT_LENGTH = 40
-
-
-def opens_element(markup: re.Match[str]) -> bool:
-    return markup["closing"] is None and not markup[0].endswith("/>")
-
-
-def html_element_end(text: str, tag: str, offset: int) -> int:
-    if tag in RAW_HTML_END:
-        closing = RAW_HTML_END[tag].search(text, offset)
-        return closing.end() if closing else len(text)
-
-    depth = 1
-    while markup := HTML_MARKUP.search(text, offset):
-        current_tag = (markup["tag"] or "").lower()
-        offset = markup.end()
-        if current_tag == tag:
-            if markup["closing"]:
-                depth -= 1
-                if depth == 0:
-                    return offset
-            elif opens_element(markup):
-                depth += 1
-        elif current_tag in RAW_HTML_END and opens_element(markup):
-            offset = html_element_end(text, current_tag, offset)
-    return len(text)
-
-
-def ignored_end(text: str, markup: re.Match[str]) -> int:
-    fence = markup["fence"]
-    if fence:
-        marker = re.escape(fence[0])
-        closing_fence = re.compile(
-            rf"^[ \t]*{marker}{{{len(fence)},}}[ \t]*$", re.MULTILINE
-        )
-        closing = closing_fence.search(text, markup.end())
-        return closing.end() if closing else len(text)
-
-    tag = (markup["tag"] or "").lower()
-    if tag in {"script", "style", "pre", "code"} and opens_element(markup):
-        return html_element_end(text, tag, markup.end())
-    return markup.end()
 
 
 def mask_markup(text: str) -> str:

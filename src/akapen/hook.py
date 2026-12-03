@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -15,6 +16,7 @@ from akapen.rules import Rule, RulesError, RuleSet, label_words, load_rules
 
 MODES = ("prompt", "pre-tool", "post-edit", "stop")
 PUBLISH_COMMAND = re.compile(r"\bgh\s+(pr|issue)\s+(create|edit|comment)\b")
+PUBLISH_BODY_FLAGS = {"-b", "--body"}
 POST_EDIT_FIELDS = {"Write": "content", "Edit": "new_string"}
 PATCH_FILE_HEADERS = {"*** Add File", "*** Update File", "*** Delete File"}
 DOCUMENT_SUFFIXES = {".md", ".mdx", ".markdown", ".txt", ".html", ".htm"}
@@ -161,6 +163,38 @@ def stop_text(payload: dict[str, object]) -> str:
     return "\n".join(messages or ())
 
 
+def literal_publish_body(command: str) -> str | None:
+    if (publication := PUBLISH_COMMAND.search(command)) is None:
+        return None
+    args = shlex.shlex(command[publication.end() :], posix=True, punctuation_chars=True)
+    args.whitespace_split = True
+    try:
+        for argument in args:
+            if argument and all(char in args.punctuation_chars for char in argument):
+                break
+            flag, equals, value = argument.partition("=")
+            if flag in PUBLISH_BODY_FLAGS:
+                body = value if equals else next(args, "")
+                if not body.startswith(("$", "`")):
+                    return body
+                break
+    except ValueError:
+        return None
+    return None
+
+
+def command_hits(
+    text: str, rules: tuple[Rule, ...], usage_rules: tuple[Rule, ...]
+) -> list[Hit]:
+    checks = tuple(rule for rule in usage_rules if rule.check is not None)
+    if not checks or (body := literal_publish_body(text)) is None:
+        return find_hits(text, rules=rules, usage_rules=usage_rules)
+    patterns = tuple(rule for rule in usage_rules if rule.pattern is not None)
+    wording_hits = find_hits(text, rules=rules, usage_rules=patterns)
+    structure_hits = find_hits(body, rules=(), usage_rules=checks)
+    return sorted((*wording_hits, *structure_hits), key=lambda hit: hit.line)
+
+
 def collect_hits(mode: str, payload: dict[str, object], rule_set: RuleSet) -> list[Hit]:
     rules, usage_rules = detecting(rule_set.words), detecting(rule_set.usages)
     if mode == "stop":
@@ -173,6 +207,10 @@ def collect_hits(mode: str, payload: dict[str, object], rule_set: RuleSet) -> li
         texts = post_edit_texts(tool_name, tool_input)
     elif mode == "pre-tool":
         texts = pre_tool_texts(tool_name, tool_input)
+        if tool_name == "Bash":
+            return [
+                hit for text in texts for hit in command_hits(text, rules, usage_rules)
+            ]
     else:
         return []
     return [

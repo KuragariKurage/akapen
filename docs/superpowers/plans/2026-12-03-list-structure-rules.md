@@ -70,7 +70,7 @@ def reader_length(item: ListItem) -> int: ...
 
 Work in `src/akapen/matching.py`, `src/akapen/check.py`, `tests/test_matching.py`, `tests/test_init_check.py`.
 
-Interface contract — `Hit` gains a trailing field `advice: str | None = None`. `with_pattern` is renamed to `detecting(rules: tuple[Rule, ...]) -> tuple[Rule, ...]` and keeps every rule whose `detects` is true; update every caller and test import, and search the repository for the old name. `find_hits(text, *, rules, usage_rules)` keeps its signature. It also runs the check rules found in `usage_rules` and returns all hits in line order.
+Interface contract — `Hit` gains a trailing field `advice: str | None = None`. `detecting(rules: tuple[Rule, ...]) -> tuple[Rule, ...]` replaces the pattern-only selector and keeps every rule whose `detects` is true; update every caller and test import, and search the repository for the old name. `find_hits(text, *, rules, usage_rules)` keeps its signature. It also runs the check rules found in `usage_rules` and returns all hits in line order.
 
 Report contents:
 
@@ -94,7 +94,7 @@ Interface contract — `format_reason` prints `hit.advice` after the arrow when 
 
 - [x] Add hook tests through `run_hook`: a post-edit `Write` with a three-sentence item blocks and the reason shows `3 文`, the line number, the start of the item and the `suggestion`; the same item with 「ので、」 shows the `reason_suggestion`; a `gh pr create` body with a structure report and a banned word is denied and lists both; a `check` rule at level `warn` appears with its suggestion at prompt time and gives empty output on post-edit and pre-tool; a stop event with a three-sentence item is recorded and the next prompt reminds once, and the prompt after that does not; an `apply_patch` that adds a short item to one list and a long item to another list of the same file, separated by context lines, gives no unevenness report; an `apply_patch` that adds a whole uneven list in one run is reported. Update existing tests that pin the old header text.
 - [x] Run `uv run pytest tests/test_hook.py tests/test_rule_level_hooks.py tests/test_hook_doc.py`. Expect failures.
-- [x] Implement. `collect_hits` and the session record code keep working with usage labels; change them only where `with_pattern` was used. Run the command again and require it to pass.
+- [x] Implement. `collect_hits` and the session record code keep working with usage labels; change them only where they call the detection selector. Run the command again and require it to pass.
 - [x] Commit: `feat: show layout advice for list structure reports`.
 
 ## Task 5 — Ship the rules, the document section and the README
