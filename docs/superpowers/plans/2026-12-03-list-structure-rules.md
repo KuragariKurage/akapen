@@ -34,10 +34,10 @@ Work in `src/akapen/rules.py`, `tests/test_rules.py`.
 
 Interface contract — `Rule` gains trailing fields `check: str | None = None`, `threshold: float | None = None`, `min_length: int = 0`, `reason_pattern: re.Pattern[str] | None = None`, `reason_suggestion: str | None = None`, and a property `detects -> bool` that is true when the rule has a `pattern` or a `check`. `KNOWN_CHECKS = frozenset({"list-item-sentences", "list-length-ratio"})`. `load_rules(path)` and `RuleSet` keep their signatures.
 
-- [ ] Add loader tests: a valid `list-item-sentences` rule and a valid `list-length-ratio` rule load with the given `threshold`, `min_length`, compiled `reason_pattern` and `reason_suggestion`; a multi-line `hits` example loads unchanged. Assert `RulesError` naming the entry for each of: `check` in `[[word]]`; unknown `check` name; `check` with `pattern`; `check` with `excludes`; `check` with `filter`; `check` without `threshold`; `threshold` without `check`; `threshold` of `0`, `-1`, `"3"` and `true`; `min_length` with `list-item-sentences`; `min_length` of `-1` or `1.5`; `reason_pattern` without `reason_suggestion` and the reverse; the `reason_` pair without `check`; a `reason_pattern` that does not compile; `check` without `hits`.
-- [ ] Run `uv run pytest tests/test_rules.py`. Expect failures on unknown keys.
-- [ ] Extend `ALLOWED_KEYS` and `parse_rule` with the validation above. The existing rule "`hits` requires `pattern`" becomes "`hits` requires `pattern` or `check`". Run the command again and require it to pass.
-- [ ] Commit: `feat: load structure check keys for usage rules`.
+- [x] Add loader tests: a valid `list-item-sentences` rule and a valid `list-length-ratio` rule load with the given `threshold`, `min_length`, compiled `reason_pattern` and `reason_suggestion`; a multi-line `hits` example loads unchanged. Assert `RulesError` naming the entry for each of: `check` in `[[word]]`; unknown `check` name; `check` with `pattern`; `check` with `excludes`; `check` with `filter`; `check` without `threshold`; `threshold` without `check`; `threshold` of `0`, `-1`, `"3"` and `true`; `min_length` with `list-item-sentences`; `min_length` of `-1` or `1.5`; `reason_pattern` without `reason_suggestion` and the reverse; the `reason_` pair without `check`; a `reason_pattern` that does not compile; `check` without `hits`.
+- [x] Run `uv run pytest tests/test_rules.py`. Expect failures on unknown keys.
+- [x] Extend `ALLOWED_KEYS` and `parse_rule` with the validation above. The existing rule "`hits` requires `pattern`" becomes "`hits` requires `pattern` or `check`". Run the command again and require it to pass.
+- [x] Commit: `feat: load structure check keys for usage rules`.
 
 ## Task 2 — Read lists and measure items
 
