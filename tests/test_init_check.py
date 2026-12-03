@@ -146,3 +146,48 @@ def test_check_fails_with_the_validation_message_on_a_duplicate_label(
     # Assert
     assert result.returncode == 1
     assert "duplicate label '束ねる'" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("example_key", "hit", "miss", "unexpected"),
+    [
+        pytest.param(
+            "hits",
+            "- A。\n  B。",
+            "- C。",
+            "- A。\n  B。",
+            id="multiline_hit_is_missed",
+        ),
+        pytest.param(
+            "misses",
+            "- A。\n  B。\n  C。",
+            "- D。\n  E。\n  F。",
+            "- D。\n  E。\n  F。",
+            id="multiline_miss_is_reported",
+        ),
+    ],
+)
+def test_check_fails_and_names_the_structure_rule_when_a_multiline_example_disagrees(
+    env: dict[str, str],
+    tmp_path: Path,
+    example_key: str,
+    hit: str,
+    miss: str,
+    unexpected: str,
+) -> None:
+    # Arrange
+    rules = tmp_path / "rules.toml"
+    rules.write_text(
+        '[[usage]]\nlabel = "list layout"\nsuggestion = "Use shorter items"\n'
+        'check = "list-item-sentences"\nthreshold = 3\n'
+        f"hits = ['''{hit}''']\nmisses = ['''{miss}''']\n",
+        encoding="utf-8",
+    )
+
+    # Act
+    result = invoke({**env, "AKAPEN_RULES": str(rules)}, "check")
+
+    # Assert
+    assert result.returncode == 1
+    assert f"list layout: {example_key}" in result.stdout
+    assert unexpected in result.stdout

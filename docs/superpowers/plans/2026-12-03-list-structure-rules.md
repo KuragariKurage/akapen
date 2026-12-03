@@ -80,10 +80,10 @@ Report contents:
 
 `advice` is `reason_suggestion` when the rule has a `reason_pattern` that matches the reported item's `visible` text, otherwise `None`. Compare the unrounded ratio with the threshold.
 
-- [ ] Add matcher tests for the design's acceptance rows about detection: three sentences reported and two not; five sentences with code spans between them reported with `5 文`; nested text not counted for the parent; ratio 4 with a 100-character longest item reported once at the longest item; the same ratio with 99 characters not reported; a one-item list not reported; an ordered procedure with one long step reported; `advice` set with 「ので、」 and `None` without. Add the review-focus tests 3 and 4. In `tests/test_init_check.py`, verify `akapen check` exits 1 and names the rule when a `check` rule's multi-line `hits` example is not reported, and when a `misses` example is reported.
-- [ ] Run `uv run pytest tests/test_matching.py tests/test_init_check.py`. Expect failures.
-- [ ] Implement. In `check.entry_failures`, skip a rule only when `detects` is false. Run the command again, then `uv run pytest`, and require both to pass.
-- [ ] Commit: `feat: report list structure checks as usage hits`.
+- [x] Add matcher tests for the design's acceptance rows about detection: three sentences reported and two not; five sentences with code spans between them reported with `5 文`; nested text not counted for the parent; ratio 4 with a 100-character longest item reported once at the longest item; the same ratio with 99 characters not reported; a one-item list not reported; an ordered procedure with one long step reported; `advice` set with 「ので、」 and `None` without. Add the review-focus tests 3 and 4. In `tests/test_init_check.py`, verify `akapen check` exits 1 and names the rule when a `check` rule's multi-line `hits` example is not reported, and when a `misses` example is reported.
+- [x] Run `uv run pytest tests/test_matching.py tests/test_init_check.py`. Expect failures.
+- [x] Implement. In `check.entry_failures`, skip a rule only when `detects` is false. Run the command again, then `uv run pytest`, and require both to pass.
+- [x] Commit: `feat: report list structure checks as usage hits`.
 
 ## Task 4 — Show advice in hooks and check patches run by run
 

@@ -1,10 +1,18 @@
-"""Find banned words in Markdown or HTML text while skipping code, quotes and URLs."""
+"""Report wording and list structure issues in document text."""
 
 import re
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
 
-from akapen.lists import BARE_URL, HTML_MARKUP
+from akapen.lists import (
+    BARE_URL,
+    HTML_MARKUP,
+    ListItem,
+    read_lists,
+    reader_length,
+    sentence_count,
+)
 from akapen.rules import Rule
 
 
@@ -14,6 +22,7 @@ class Hit:
     label: str
     matched: str
     excerpt: str
+    advice: str | None = None
 
 
 STANDALONE_NOUN = "standalone-noun"
@@ -183,8 +192,44 @@ def line_hits(
     return [hit for _, hit in sorted(hits, key=lambda entry: entry[0])]
 
 
-def with_pattern(rules: tuple[Rule, ...]) -> tuple[Rule, ...]:
-    return tuple(entry for entry in rules if entry.pattern is not None)
+def detecting(rules: tuple[Rule, ...]) -> tuple[Rule, ...]:
+    return tuple(entry for entry in rules if entry.detects)
+
+
+def structure_hit(rule: Rule, item: ListItem, matched: str) -> Hit:
+    advice = None
+    if rule.reason_pattern is not None and rule.reason_pattern.search(item.visible):
+        advice = rule.reason_suggestion
+    return Hit(item.line, rule.label, matched, item.text[:EXCERPT_LENGTH], advice)
+
+
+def ratio_hit(items: tuple[ListItem, ...], rule: Rule, threshold: float) -> Hit | None:
+    lengths = tuple(
+        (item, length) for item in items if (length := reader_length(item)) > 0
+    )
+    if len(lengths) < 2:
+        return None
+    longest_item, longest = max(lengths, key=lambda pair: pair[1])
+    if longest < rule.min_length:
+        return None
+    shortest = min(length for _, length in lengths)
+    ratio = longest / shortest
+    if ratio < threshold:
+        return None
+    return structure_hit(rule, longest_item, f"{ratio:.1f} 倍")
+
+
+def list_hits(items: tuple[ListItem, ...], rule: Rule) -> Iterator[Hit]:
+    if (threshold := rule.threshold) is None:
+        return
+    if rule.check == "list-item-sentences":
+        for item in items:
+            if (count := sentence_count(item)) >= threshold:
+                yield structure_hit(rule, item, f"{count} 文")
+    elif rule.check == "list-length-ratio" and (
+        hit := ratio_hit(items, rule, threshold)
+    ):
+        yield hit
 
 
 def find_hits(
@@ -194,12 +239,23 @@ def find_hits(
     usage_rules: tuple[Rule, ...],
 ) -> list[Hit]:
     source = text.replace("\r\n", "\n").replace("\r", "\n")
+    masked = mask_markup(source)
     active_rules = (*rules, *usage_rules)
-    return [
+    hits = [
         hit
         for number, (line, visible) in enumerate(
-            zip(source.split("\n"), mask_markup(source).split("\n"), strict=True),
+            zip(source.split("\n"), masked.split("\n"), strict=True),
             start=1,
         )
         for hit in line_hits(line, visible, number, active_rules)
     ]
+    checks = tuple(rule for rule in usage_rules if rule.check is not None)
+    if not checks:
+        return hits
+    hits.extend(
+        hit
+        for items in read_lists(source, masked)
+        for rule in checks
+        for hit in list_hits(items, rule)
+    )
+    return sorted(hits, key=lambda hit: hit.line)

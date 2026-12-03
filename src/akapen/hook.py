@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import NoReturn, TextIO
 
-from akapen.matching import Hit, find_hits, with_pattern
+from akapen.matching import Hit, detecting, find_hits
 from akapen.paths import session_dir
 from akapen.rules import Rule, RulesError, RuleSet, label_words, load_rules
 
@@ -161,7 +161,7 @@ def stop_text(payload: dict[str, object]) -> str:
 
 
 def collect_hits(mode: str, payload: dict[str, object], rule_set: RuleSet) -> list[Hit]:
-    rules, usage_rules = with_pattern(rule_set.words), with_pattern(rule_set.usages)
+    rules, usage_rules = detecting(rule_set.words), detecting(rule_set.usages)
     if mode == "stop":
         return find_hits(stop_text(payload), rules=rules, usage_rules=usage_rules)
 

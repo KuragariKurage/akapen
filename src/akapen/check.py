@@ -4,7 +4,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from akapen.matching import find_hits, with_pattern
+from akapen.matching import detecting, find_hits
 from akapen.rules import Rule, RulesError, RuleSet, load_rules
 
 
@@ -18,14 +18,14 @@ class Failure:
 def reported_labels(text: str, rule_set: RuleSet) -> set[str]:
     hits = find_hits(
         text,
-        rules=with_pattern(rule_set.words),
-        usage_rules=with_pattern(rule_set.usages),
+        rules=detecting(rule_set.words),
+        usage_rules=detecting(rule_set.usages),
     )
     return {hit.label for hit in hits}
 
 
 def entry_failures(entry: Rule, rule_set: RuleSet) -> list[Failure]:
-    if entry.pattern is None:
+    if not entry.detects:
         return []
     missed = [
         Failure(entry.label, sentence, expected_hit=True)
