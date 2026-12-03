@@ -105,7 +105,7 @@ The matcher reads Markdown lists from the same masked text it already uses, so c
 
 Two measures are taken from the text a reader sees.
 
-- Sentences in an item: the number of sentence marks (`。`, `？`, `！`, `?`, `!`), plus one when text follows the last mark. Marks inside `（）`, `()`, `「」` or `『』` do not count, whatever the length of the bracketed text and also when it continues on the item's next line. The counter handles this itself and does not rely on the existing short-quote masking. An opening bracket or quotation mark with no closing partner in the item is ignored, and the marks after it count. Marks inside code spans do not count.
+- Sentences in an item: the number of sentence ends, plus one when text follows the last mark. A run of consecutive sentence marks (`。`, `？`, `！`, `?`, `!`) counts as one sentence end. Marks inside `（）`, `()`, `「」` or `『』` do not count, whatever the length of the bracketed text and also when it continues on the item's next line. The counter handles this itself and does not rely on the existing short-quote masking. An opening bracket or quotation mark with no closing partner in the item is ignored, and the marks after it count. Marks inside code spans do not count.
 - Length of an item: its characters without the marker. Code span text counts. A Markdown link `[text](target)` counts as `text` only, whatever the target looks like. A bare URL and an HTML tag do not count. A bare file path counts as text.
 
 The sentence counter needs the masked text and the length needs the source text, so the list reader keeps both for each item.
@@ -138,6 +138,8 @@ Structure rules behave as other `[[usage]]` rules at their level.
 | Chat response completion | The label is recorded and reminded once on the next prompt | No record |
 
 Each report line shows the matched text, the line number, the start of the item, and the advice chosen for that item.
+
+For a `gh pr` or `gh issue` command whose `--body` or `-b` value is a literal string, the structure checks read that body only, so the command name and the closing quote do not become part of a list item. When the body comes from a command substitution, a here-document or a file, or the command cannot be parsed, the checks read the whole command text as before.
 
 The blocking message header currently speaks only of banned words. Reword it so that it also reads correctly when every report is a structure report.
 
@@ -214,7 +216,7 @@ Update the README section on writing rules to describe `check`, the two measures
 | A reported item that contains 「ので、」 | The report shows `reason_suggestion` |
 | A reported item with no reason marker | The report shows `suggestion` |
 | A list whose longest item is 4 times the shortest and 100 characters long | Reported once, at the longest item |
-| The same ratio with a longest item of 99 characters | Not reported |
+| A ratio of 4 or more with a longest item of 99 characters | Not reported |
 | A list with one item | Not reported by `list-length-ratio` |
 | Items separated by blank lines | Read as one list |
 | An ordered list followed directly by an unordered list | Read as two lists |
@@ -222,6 +224,7 @@ Update the README section on writing rules to describe `check`, the two measures
 | A list inside a fenced code block or a quoted line | Not read |
 | A `check` rule at level `warn` | Listed at prompt time. No output on edit or publication |
 | A publication with a structure report and a banned word | Denied, and both are listed |
+| A `gh pr create --body` command whose literal body ends with a two-sentence item | Not reported; the closing quote is not counted |
 | A chat response with a three-sentence item | Reminded once on the next prompt |
 | `check` with `pattern`, an unknown `check`, a missing `threshold`, or half of the `reason_` pair | Rejected when the rules load, with the rule location |
 | `akapen check` on the packaged template | Every example of the three new rules behaves as declared |
