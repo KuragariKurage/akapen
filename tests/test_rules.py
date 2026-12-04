@@ -65,6 +65,7 @@ def test_the_real_rules_file_loads_without_validation_errors() -> None:
     assert all(entry.suggestion for entry in rule_set.all)
     assert [entry.label for entry in rule_set.all if entry.level == "warn"] == [
         "太字ラベルの箇条書き",
+        "「〜は〜。」を名詞で言い切る",
         "一文に埋もれた 3 つ以上の列挙",
     ]
 
