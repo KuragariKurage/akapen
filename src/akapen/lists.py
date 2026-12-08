@@ -117,21 +117,25 @@ def link_end(text: str, offset: int) -> int | None:
 
 
 def reader_length(item: ListItem) -> int:
+    return visible_length(item.text)
+
+
+def visible_length(text: str) -> int:
     parts: list[str] = []
     offset = 0
-    while match := READER_MARKUP.search(item.text, offset):
-        parts.append(item.text[offset : match.start()])
+    while match := READER_MARKUP.search(text, offset):
+        parts.append(text[offset : match.start()])
         offset = match.end()
         if match["code"] is not None:
             parts.append(match["code"])
         elif match["label"] is not None:
-            end = link_end(item.text, offset)
+            end = link_end(text, offset)
             if end is None:
                 parts.append(match[0])
             else:
                 parts.append(match["label"])
                 offset = end
         else:
-            offset = ignored_end(item.text, match)
-    parts.append(item.text[offset:])
+            offset = ignored_end(text, match)
+    parts.append(text[offset:])
     return sum(len(line.strip()) for line in "".join(parts).split("\n"))

@@ -2,6 +2,7 @@
 
 import re
 
+JAPANESE = re.compile(r"[々ぁ-ゖァ-ヺーｦ-ﾟ㐀-䶿一-鿿豈-﫿\U00020000-\U000323af]")
 HTML_MARKUP = re.compile(
     r"<!--.*?(?:-->|\Z)"
     r"""|<(?:!|(?P<closing>/)?(?P<tag>[a-z][a-z0-9:_-]*)(?=[\s/>]))"""

@@ -158,12 +158,12 @@ Quoted lines, code blocks, code spans and HTML tags are already masked, so they 
 | Review focus 3 | `test_marks_after_an_unclosed_bracket_still_end_the_sentence` |
 | `#123` at the start of a paragraph | `test_a_hash_without_a_following_space_does_not_start_a_heading` |
 
-- [ ] Write the tests above through `read_sentences(text, mask_markup(text))`.
-- [ ] Run `uv run pytest tests/test_sentences.py`. Expect an import error.
-- [ ] Move `JAPANESE` to `markup.py` and extract `visible_length` in `lists.py`.
-- [ ] Implement `sentences.py` following the decision table.
-- [ ] Run `uv run pytest tests/test_sentences.py tests/test_lists.py tests/test_scan.py` and require it to pass.
-- [ ] Commit: `feat: read sentences and measure their visible length`.
+- [x] Write the tests above through `read_sentences(text, mask_markup(text))`.
+- [x] Run `uv run pytest tests/test_sentences.py`. Expect an import error.
+- [x] Move `JAPANESE` to `markup.py` and extract `visible_length` in `lists.py`.
+- [x] Implement `sentences.py` following the decision table.
+- [x] Run `uv run pytest tests/test_sentences.py tests/test_lists.py tests/test_scan.py` and require it to pass.
+- [x] Commit: `feat: read sentences and measure their visible length`.
 
 ## Task 3 — The `sentence-length` check
 
