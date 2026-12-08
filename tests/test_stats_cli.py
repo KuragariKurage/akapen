@@ -87,6 +87,7 @@ def test_stats_json_lists_weeks_oldest_first_and_marks_the_current_week_partial(
             {"week": "2026-11-16", "partial": False, "messages": 1, "characters": 8},
             {"week": "2026-11-23", "partial": True, "messages": 1, "characters": 5},
         ],
+        "omitted_weeks": [],
         "totals": [
             {"level": "error", "rates": [1250.0, 0.0]},
             {"level": "warn", "rates": [0.0, 0.0]},
@@ -183,7 +184,12 @@ def test_totals_are_empty_without_weeks(env: dict[str, str]) -> None:
 
     # Assert
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == {"weeks": [], "totals": [], "rules": []}
+    assert json.loads(result.stdout) == {
+        "weeks": [],
+        "omitted_weeks": [],
+        "totals": [],
+        "rules": [],
+    }
 
 
 def test_stats_json_carries_the_totals(env: dict[str, str]) -> None:
@@ -196,7 +202,7 @@ def test_stats_json_carries_the_totals(env: dict[str, str]) -> None:
     # Assert
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
-    assert list(report) == ["weeks", "totals", "rules"]
+    assert list(report) == ["weeks", "omitted_weeks", "totals", "rules"]
     assert report["totals"] == [
         {"level": "error", "rates": [2000.0]},
         {"level": "warn", "rates": [0.0]},
@@ -266,7 +272,7 @@ def test_rules_are_ordered_by_latest_complete_rate_then_total_then_file_order(
         stats_path(env),
         {
             "weeks": {
-                "2026-11-09": bucket({"白": 5}),
+                "2026-11-09": bucket({"白": 5}, characters=100_000),
                 "2026-11-16": bucket(
                     {
                         "青": 10,
@@ -536,3 +542,225 @@ def test_weeks_must_be_a_positive_integer(env: dict[str, str], invalid: str) -> 
     assert result.stdout == ""
     assert result.stderr.startswith("usage: akapen stats ")
     assert "argument --weeks:" in result.stderr
+
+
+def test_a_week_with_under_a_tenth_of_the_largest_week_is_left_out(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    write_json(
+        stats_path(env),
+        {
+            "weeks": {
+                "2026-10-26": bucket({}, characters=100_000),
+                "2026-11-16": bucket({}, characters=50),
+                "2026-11-09": bucket({}, characters=1000),
+                "2026-11-02": bucket({}, characters=99),
+            }
+        },
+    )
+
+    # Act
+    result = stats(env, "--weeks", "4", "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert [week["week"] for week in report["weeks"]] == ["2026-11-09"]
+    assert report["omitted_weeks"] == ["2026-11-02", "2026-11-16"]
+
+
+def test_a_week_with_exactly_a_tenth_is_listed(env: dict[str, str]) -> None:
+    # Arrange
+    write_json(
+        stats_path(env),
+        {"weeks": {"2026-11-09": bucket({}, characters=100), "2026-11-16": bucket({})}},
+    )
+
+    # Act
+    result = stats(env, "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert [week["week"] for week in report["weeks"]] == ["2026-11-09", "2026-11-16"]
+    assert report["omitted_weeks"] == []
+
+
+def test_a_small_partial_week_is_never_left_out(env: dict[str, str]) -> None:
+    # Arrange
+    write_json(
+        stats_path(env),
+        {
+            "weeks": {
+                "2026-11-09": bucket({}),
+                "2026-11-16": bucket({}),
+                "2026-11-23": bucket({}, characters=1),
+            }
+        },
+    )
+
+    # Act
+    result = stats(env, "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["weeks"][-1] == {
+        "week": "2026-11-23",
+        "partial": True,
+        "messages": 3,
+        "characters": 1,
+    }
+    assert report["omitted_weeks"] == []
+
+
+def test_a_single_complete_week_is_not_left_out(env: dict[str, str]) -> None:
+    # Arrange
+    write_json(
+        stats_path(env),
+        {
+            "weeks": {
+                "2026-11-16": bucket({}, characters=0),
+                "2026-11-23": bucket({}),
+            }
+        },
+    )
+
+    # Act
+    result = stats(env, "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert [(week["week"], week["partial"]) for week in report["weeks"]] == [
+        ("2026-11-16", False),
+        ("2026-11-23", True),
+    ]
+    assert report["omitted_weeks"] == []
+
+
+def test_a_left_out_week_does_not_shape_rates_totals_or_order(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    write_word_rules(env, "旧称", "手順", "説明", warnings=("案内",))
+    write_json(
+        stats_path(env),
+        {
+            "weeks": {
+                "2026-11-02": bucket({"旧称": 1, "手順": 2, "説明": 1, "案内": 0}),
+                "2026-11-09": bucket({"旧称": 3, "手順": 3, "説明": 2, "案内": 0}),
+                "2026-11-16": bucket(
+                    {"旧称": 20, "手順": 0, "説明": 20, "案内": 20}, characters=99
+                ),
+            }
+        },
+    )
+
+    # Act
+    result = stats(env, "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert [(row["label"], row["counts"], row["rates"]) for row in report["rules"]] == [
+        ("手順", [2, 3], [20.0, 30.0]),
+        ("旧称", [1, 3], [10.0, 30.0]),
+        ("説明", [1, 2], [10.0, 20.0]),
+        ("案内", [0, 0], [0.0, 0.0]),
+    ]
+    assert report["totals"] == [
+        {"level": "error", "rates": [40.0, 80.0]},
+        {"level": "warn", "rates": [0.0, 0.0]},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("weeks", "omitted"),
+    [
+        ({}, []),
+        (
+            {"2026-11-09": bucket({}, characters=99), "2026-11-16": bucket({})},
+            ["2026-11-09"],
+        ),
+    ],
+)
+def test_stats_json_carries_the_left_out_weeks(
+    env: dict[str, str], weeks: dict[str, dict[str, object]], omitted: list[str]
+) -> None:
+    # Arrange
+    write_json(stats_path(env), {"weeks": weeks})
+
+    # Act
+    result = stats(env, "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["omitted_weeks"] == omitted
+
+
+def test_text_output_names_the_left_out_weeks(env: dict[str, str]) -> None:
+    # Arrange
+    write_json(
+        stats_path(env),
+        {
+            "weeks": {
+                "2026-11-02": bucket({}, characters=60),
+                "2026-11-09": bucket({}, characters=80),
+                "2026-11-16": bucket({"旧称": 1}),
+                "2026-11-23": bucket({"旧称": 1}),
+            }
+        },
+    )
+
+    # Act
+    result = stats(env)
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-2:] == [
+        "返答の少ない週 2 件を省略: 11-02、11-09",
+        "* は集計中の週",
+    ]
+
+
+def test_text_output_has_no_left_out_line_without_sparse_weeks(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    write_transcript(
+        reply_path(env),
+        claude("assistant", blocks("旧称です。"), OLDER),
+        claude("assistant", blocks("名称です。")),
+    )
+
+    # Act
+    result = stats(env)
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == "* は集計中の週"
+    assert "返答の少ない週" not in result.stdout
+
+
+def test_the_stored_file_keeps_a_left_out_week(env: dict[str, str]) -> None:
+    # Arrange
+    write_transcript(
+        reply_path(env),
+        claude("assistant", blocks("旧称です。"), "2026-11-10T08:00:00Z"),
+        claude("assistant", blocks("名称です。" * 20), OLDER),
+    )
+
+    # Act
+    result = stats(env, "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["omitted_weeks"] == ["2026-11-09"]
+    assert read_json(stats_path(env))["weeks"]["2026-11-09"] == {
+        "messages": 1,
+        "characters": 5,
+        "counts": {"旧称": 1},
+        "computed_at": NOW,
+    }

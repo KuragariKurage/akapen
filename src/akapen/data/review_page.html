@@ -520,7 +520,7 @@ button:disabled { cursor: default; opacity: .55; }
   function renderStats() {
     listEl.replaceChildren();
     if (!statsReport) return;
-    const { weeks, totals, rules } = statsReport;
+    const { weeks, omitted_weeks: omittedWeeks, totals, rules } = statsReport;
     if (!weeks.length) {
       listEl.append(el("div", "empty", "まだ集計がありません。akapen stats を実行してください。"));
       return;
@@ -531,6 +531,12 @@ button:disabled { cursor: default; opacity: .55; }
     panel.append(totalsChart(weeks, totals), statsTable(weeks, matched));
     if (unmatched.length) {
       panel.append(el("p", "note", "検出のないルール " + unmatched.length + " 件: " + unmatched.join("、")));
+    }
+    if (omittedWeeks.length) {
+      const dates = omittedWeeks.map(week => weekLabel({ week })).join("、");
+      const note = el("p", "note");
+      note.textContent = "返答の少ない週 " + omittedWeeks.length + " 件を省略: " + dates;
+      panel.append(note);
     }
     if (weeks.some(week => week.partial)) {
       panel.append(el("p", "note", "* は集計中の週"));
@@ -544,7 +550,7 @@ button:disabled { cursor: default; opacity: .55; }
       if (!response.ok) throw new Error(String(response.status));
       statsReport = await response.json();
     } catch {
-      statsReport = { weeks: [], totals: [], rules: [] };
+      statsReport = { weeks: [], omitted_weeks: [], totals: [], rules: [] };
     }
     if (view === "stats") renderStats();
   }

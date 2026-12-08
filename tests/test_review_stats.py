@@ -99,6 +99,34 @@ def test_the_stats_route_carries_the_totals(env: dict[str, str]) -> None:
     ]
 
 
+def test_the_stats_route_carries_the_left_out_weeks(env: dict[str, str]) -> None:
+    # Arrange
+    now = datetime.now(UTC)
+    monday = now.date() - timedelta(days=now.weekday())
+    sparse = (monday - timedelta(weeks=3)).isoformat()
+    complete = (monday - timedelta(weeks=2)).isoformat()
+    bucket = {
+        "messages": 1,
+        "characters": 99,
+        "counts": {"旧称": 1},
+        "computed_at": now.isoformat(),
+    }
+    write_json(
+        reports_of(env) / STATS_FILE,
+        {"weeks": {sparse: bucket, complete: {**bucket, "characters": 1000}}},
+    )
+
+    # Act
+    with review({**env, "TZ": "UTC"}) as (_, url):
+        status, _, body = request(url, "stats")
+
+    # Assert
+    assert status == 200
+    report = json.loads(body)
+    assert report["omitted_weeks"] == [sparse]
+    assert [week["week"] for week in report["weeks"]] == [complete]
+
+
 def test_the_stats_route_does_not_read_transcripts(env: dict[str, str]) -> None:
     # Arrange
     transcript = Path(env[CLAUDE]) / "project/chat.jsonl"
@@ -112,7 +140,12 @@ def test_the_stats_route_does_not_read_transcripts(env: dict[str, str]) -> None:
 
     # Assert
     assert status == 200
-    assert json.loads(body) == {"weeks": [], "totals": [], "rules": []}
+    assert json.loads(body) == {
+        "weeks": [],
+        "omitted_weeks": [],
+        "totals": [],
+        "rules": [],
+    }
     assert not path.exists()
 
 
@@ -129,7 +162,12 @@ def test_the_stats_route_serves_empty_lists_without_a_stored_file(
 
     # Assert
     assert status == 200
-    assert json.loads(body) == {"weeks": [], "totals": [], "rules": []}
+    assert json.loads(body) == {
+        "weeks": [],
+        "omitted_weeks": [],
+        "totals": [],
+        "rules": [],
+    }
     assert not path.exists()
 
 
@@ -144,6 +182,20 @@ def test_the_page_has_the_trend_view_and_requests_stats(env: dict[str, str]) -> 
     page = body.decode("utf-8")
     assert 'data-view="stats" aria-pressed="false">検出の推移</button>' in page
     assert 'fetch("stats")' in page
+
+
+def test_the_page_names_the_left_out_weeks_as_text(env: dict[str, str]) -> None:
+    # Arrange
+    with review(env) as (_, url):
+        # Act
+        status, _, body = request(url)
+
+    # Assert
+    assert status == 200
+    page = body.decode("utf-8")
+    note = re.search(r'\.textContent\s*=\s*"返答の少ない週 "[^\n]+ " 件を省略: "', page)
+    assert note is not None
+    assert note.end() < page.index("* は集計中の週")
 
 
 def test_the_page_defines_the_chart_colours_series_names_and_trend_column(
