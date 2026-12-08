@@ -149,6 +149,14 @@ akapen lint docs/memo.md
 
 `error` を検出すると終了コードは 1 です。`--fail-on warn` を指定すると `warn` でも終了コードは 1 になります。`--json` を指定すると結果を JSON で出力します。
 
+指摘に沿った書き直しをエージェントに頼むには、`akapen-polish` スキルをインストールします。
+
+```sh
+npx skills add KuragariKurage/akapen
+```
+
+エージェントに「akapen で直して」と伝えてください。エージェントは、文書から直し方が決まる箇所を書き直します。語が指す対象が文書に書いていない箇所は、文を変えずに質問します。
+
 ## 週次スキャン
 
 `akapen run` は Claude CLI を使って会話ログから候補を集めます。`akapen review` でローカルのレビュー画面を開きます。
