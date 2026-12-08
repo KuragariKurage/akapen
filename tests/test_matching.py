@@ -43,12 +43,17 @@ def test_every_hits_example_is_reported_with_its_label(
 ) -> None:
     # Arrange
     text = sentence
+    expected_labels = (
+        [label, "60 字以上の文"]
+        if label == "項目の長さが不ぞろいな箇条書き"
+        else [label]
+    )
 
     # Act
     hits = template_hits(text)
 
     # Assert
-    assert [hit.label for hit in hits] == [label]
+    assert [hit.label for hit in hits] == expected_labels
 
 
 @pytest.mark.parametrize(("label", "sentence"), rule_examples("misses"))
@@ -116,6 +121,7 @@ def test_reports_all_hits_in_source_order_with_line_numbers() -> None:
         (1, "版"),
         (1, "関所"),
         (3, "落ち"),
+        (3, "62 字"),
     ]
     assert hits[0].excerpt == "版と関所"
     assert len(hits[2].excerpt) <= 40 and "落ち" in hits[2].excerpt

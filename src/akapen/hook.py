@@ -23,7 +23,9 @@ DOCUMENT_SUFFIXES = {".md", ".mdx", ".markdown", ".txt", ".html", ".htm"}
 EXCLUDED_DIRECTORIES = {"node_modules", ".git", "dist", "build"}
 EXCLUDED_FILES = {"ja-banned-words.md", "review_page.html"}
 MESSAGE_HEADER = (
-    "修正が必要な箇所があります。各行の → に続く説明に従って書き直してください。"
+    "修正が必要な箇所があります。各行の → に続く説明に従って書き直してください。\n"
+    "語を差し替えるだけで済ませず、文として書き直してください。数値、否定、条件は変えないでください。\n"
+    "指す対象が文脈から決まらない語は、言い換えを選ばずに利用者へ確認してください。"
 )
 PROMPT_HEADER = "日本語で書くときは次の語を使わない: "
 DOC_PROMPT_HEADER = "日本語で書くときは次の語を使わない（言い換えは {doc} の表）: "

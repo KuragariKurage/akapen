@@ -240,14 +240,14 @@ The section `## 文章の組み立て` goes directly after the section `## 書�
 
 Existing tests pin the old one-line header in `tests/test_hook.py` and `tests/test_rule_level_hooks.py`. Update those expectations to the new header. Search the tests for fixtures that use the template rules and now also match a new rule, and change an expectation only where the new report is correct by the spec.
 
-- [ ] Write the five tests above and update the tests that pin the old header.
-- [ ] Run the three test files with `uv run pytest`. Expect failures.
-- [ ] Append the three rule entries with examples, and add the two document passages.
-- [ ] Regenerate the usage table of the document template with `akapen render` on the template files.
-- [ ] Change `MESSAGE_HEADER`, then describe `sentence-length` and the new rules in the README.
-- [ ] Run `uv run akapen check --rules src/akapen/data/templates/rules.toml` and require success.
-- [ ] Run `uv run ruff check . && uv run ruff format --check . && uv run ty check src/ && uv run pytest`.
-- [ ] Commit: `feat: ship sentence rules, writing principles and rewrite guidance`.
+- [x] Write the five tests above and update the tests that pin the old header.
+- [x] Run the three test files with `uv run pytest`. Expect failures.
+- [x] Append the three rule entries with examples, and add the two document passages.
+- [x] Regenerate the usage table of the document template with `akapen render` on the template files.
+- [x] Change `MESSAGE_HEADER`, then describe `sentence-length` and the new rules in the README.
+- [x] Run `uv run akapen check --rules src/akapen/data/templates/rules.toml` and require success.
+- [x] Run `uv run ruff check . && uv run ruff format --check . && uv run ty check src/ && uv run pytest`.
+- [x] Commit: `feat: ship sentence rules, writing principles and rewrite guidance`.
 
 ## Delivery
 

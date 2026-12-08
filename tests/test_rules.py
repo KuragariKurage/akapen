@@ -67,6 +67,8 @@ def test_the_real_rules_file_loads_without_validation_errors() -> None:
         "太字ラベルの箇条書き",
         "「〜は〜。」を名詞で言い切る",
         "一文に埋もれた 3 つ以上の列挙",
+        "60 字以上の文",
+        "根拠のないぼかし",
     ]
 
 
@@ -206,7 +208,7 @@ def test_suggestion_with_a_pipe_is_escaped_in_markdown_and_plain_in_the_reason(
     # Assert
     assert "| error | 版 | A \\| B |" in markdown
     reason = output["hookSpecificOutput"]["permissionDecisionReason"]
-    assert reason.splitlines()[1].endswith(" → A | B")
+    assert reason.splitlines()[3].endswith(" → A | B")
 
 
 def test_render_check_passes_on_the_template_rules_and_markdown() -> None:
