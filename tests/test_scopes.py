@@ -109,6 +109,19 @@ def test_check_rejects_a_relative_scope_path(tmp_path: Path) -> None:
     assert_scope_error(result, 0, "path", "absolute")
 
 
+def test_check_rejects_a_scope_path_that_names_another_user_home(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    rules = write_rules(tmp_path, scope("~other/notes"))
+
+    # Act
+    result = check(rules)
+
+    # Assert
+    assert_scope_error(result, 0, "path", "absolute", "~/")
+
+
 def test_check_rejects_two_scopes_for_one_path(tmp_path: Path) -> None:
     # Arrange
     rules = write_rules(tmp_path, scope(tmp_path) + scope(f"{tmp_path}/"))
@@ -320,6 +333,24 @@ def test_a_scope_path_with_a_tilde_applies_below_the_home_directory(
     )
 
     # Assert
+    assert_publication_denied(output)
+
+
+def test_a_scope_path_of_a_bare_tilde_applies_below_the_home_directory(
+    tmp_path: Path, scoped_draft: Path
+) -> None:
+    # Arrange
+    rules = write_rules(tmp_path, scope("~"))
+    env = {"HOME": str(tmp_path)}
+    payload = {**publication(), "cwd": str(scoped_draft)}
+
+    # Act
+    result = run_cli(tmp_path, "check", "--rules", str(rules), env=env)
+    output = run_hook("pre-tool", json.dumps(payload), rules, env=env)
+
+    # Assert
+    assert result.returncode == 0
+    assert result.stderr == ""
     assert_publication_denied(output)
 
 

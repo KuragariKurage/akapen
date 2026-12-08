@@ -35,14 +35,14 @@ path = "~/writing/public-notes"
 levels = { "カタカナ語の語尾の長音" = "error", "60 字以上の文" = "error" }
 ```
 
-- `path` is a directory. It must start with `/` or `~`. A leading `~` stands for the home directory. A trailing `/` is allowed.
+- `path` is a directory. It must start with `/` or `~/`, or be exactly `~`. A leading `~` stands for the home directory. A trailing `/` is allowed.
 - `levels` maps a rule label to `error` or `warn`. It must name at least one rule.
 - `[[scope]]` may appear any number of times, including zero.
 
 Loading fails with a `RulesError` that names the entry when:
 
 - a key other than `path` and `levels` is present, or one of them is missing
-- `path` is empty, or starts with neither `/` nor `~`
+- `path` is empty or uses a form other than those listed above
 - two entries have the same path after normalization
 - `levels` is empty, names a label that no rule has, or holds a value other than `error` and `warn`
 

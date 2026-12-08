@@ -256,8 +256,10 @@ def parse_scope(entry: object, labels: set[str], where: str) -> Scope:
     if missing := sorted(SCOPE_KEYS - set(entry)):
         raise RulesError(f"{where}: missing key(s) {', '.join(missing)}")
     source = required_string(entry, "path", where)
-    if not source.startswith(("/", "~")):
-        raise RulesError(f"{where}: 'path' must be absolute or start with '~'")
+    if source != "~" and not source.startswith(("/", "~/")):
+        raise RulesError(
+            f"{where}: 'path' must be absolute, be '~', or start with '~/'"
+        )
     try:
         path = normalize_path(source)
     except (OSError, RuntimeError) as error:
