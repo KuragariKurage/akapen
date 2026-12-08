@@ -18,7 +18,14 @@ from support import (
 )
 
 from akapen.rules import RuleSet, load_rules
-from akapen.stats import STATS_FILE, count_weeks, range_start, read_stats, update_stats
+from akapen.stats import (
+    STATS_FILE,
+    count_weeks,
+    local_time,
+    range_start,
+    read_stats,
+    update_stats,
+)
 
 CLOCK = datetime.fromisoformat(NOW)
 WORD_RULE = """[[word]]
@@ -100,22 +107,54 @@ def test_replies_in_two_weeks_give_two_buckets_keyed_by_their_mondays(
     }
 
 
-def test_the_week_boundary_follows_the_time_zone_of_now(env: dict[str, str]) -> None:
+@pytest.mark.parametrize(
+    ("clock", "zone", "sunday", "monday", "week_keys"),
+    [
+        pytest.param(
+            CLOCK,
+            None,
+            "2026-11-22T14:59:00Z",
+            "2026-11-22T15:00:00Z",
+            ("2026-11-16", "2026-11-23"),
+            id="explicit-offset",
+        ),
+        pytest.param(
+            datetime.fromisoformat("2026-11-13T17:00:00-05:00"),
+            "America/New_York",
+            "2026-10-26T03:59:00Z",
+            "2026-10-26T04:00:00Z",
+            ("2026-10-19", "2026-10-26"),
+            id="before-a-daylight-saving-transition",
+        ),
+    ],
+)
+def test_the_week_boundary_follows_the_time_zone_of_now(
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    clock: datetime,
+    zone: str | None,
+    sunday: str,
+    monday: str,
+    week_keys: tuple[str, str],
+) -> None:
     # Arrange
     rules = rules_for(env)
+    if zone is not None:
+        monkeypatch.setenv("TZ", zone)
+    now = local_time(clock) if zone is not None else clock
     write_transcript(
         claude_path(env),
-        claude("assistant", blocks("日曜です。"), "2026-11-22T14:59:00Z"),
-        claude("assistant", blocks("月曜日です。"), "2026-11-22T15:00:00Z"),
+        claude("assistant", blocks("日曜です。"), sunday),
+        claude("assistant", blocks("月曜日です。"), monday),
     )
 
     # Act
-    weeks = count_weeks(range_start(CLOCK, 2), CLOCK, rules)
+    weeks = count_weeks(range_start(now, 4), now, rules)
 
     # Assert
-    assert weeks.keys() == {"2026-11-16", "2026-11-23"}
-    assert weeks["2026-11-16"]["characters"] == 5
-    assert weeks["2026-11-23"]["characters"] == 6
+    assert weeks.keys() == set(week_keys)
+    assert weeks[week_keys[0]]["characters"] == 5
+    assert weeks[week_keys[1]]["characters"] == 6
     assert all(bucket["messages"] == 1 for bucket in weeks.values())
 
 

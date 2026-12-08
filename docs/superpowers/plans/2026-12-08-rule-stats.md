@@ -122,13 +122,13 @@ def stats_command(
 
 The CLI is `akapen stats [--weeks N] [--json]`, with `--weeks` a positive integer that defaults to `DEFAULT_WEEKS`, and a hidden `--now` as `scan` and `run` have. In `scan.scan_or_run`, the `run` branch calls `update_stats` right after it has written the input file and before it calls the judge. It catches `OSError`, `ValueError` and `RulesError`, prints `run: stats: <reason>` to standard error, and continues with the judge.
 
-Rules are ranked by the unrounded rate. A rule whose counts are all zero or `null` in the listed weeks goes on the `検出なし` line.
+Rules are ranked by the unrounded rate in the latest complete week, then by total count. Remaining ties follow rule order: word rules first, then usage rules, each in file order. A rule whose counts are all zero or `null` in the listed weeks goes on the `検出なし` line.
 
 | Acceptance row or review focus | Test in `tests/test_stats_cli.py` |
 |---|---|
 | `stats --json` | `test_stats_json_lists_weeks_oldest_first_and_marks_the_current_week_partial` |
 | A stored week with no entry for a newer rule | `test_a_week_without_an_entry_for_a_rule_gives_null_count_and_rate` |
-| Rule order | `test_rules_are_ordered_by_latest_complete_rate_then_total_then_file_order` |
+| Rule order, with tied word rules before usage rules and file order within each kind | `test_rules_are_ordered_by_latest_complete_rate_then_total_then_file_order` |
 | Text output | `test_text_output_marks_the_partial_week_and_names_rules_without_a_match` |
 | `stats --weeks 4` | `test_weeks_option_limits_the_recount_and_the_listing` |
 | No week in the listed range | `test_stats_prints_the_empty_message_and_exits_0_without_replies` |
@@ -144,12 +144,12 @@ Rules are ranked by the unrounded rate. A rule whose counts are all zero or `nul
 
 Run the CLI as a subprocess with `--now` given explicitly. For the two `run` tests use the fake Claude CLI helpers of `tests/support.py`, as `tests/test_scan.py` does.
 
-- [ ] Write the tests in the table above.
-- [ ] Run `uv run pytest tests/test_stats_cli.py`. Expect failures on the unknown command.
-- [ ] Implement `build_report`, `format_report` and `stats_command`, and register the command.
-- [ ] Call the update from the `run` branch, before the judge, with the failure handling above.
-- [ ] Run `uv run pytest` and require the whole suite to pass.
-- [ ] Commit: `feat: add the stats command and update it on the weekly run`.
+- [x] Write the tests in the table above.
+- [x] Run `uv run pytest tests/test_stats_cli.py`. Expect failures on the unknown command.
+- [x] Implement `build_report`, `format_report` and `stats_command`, and register the command.
+- [x] Call the update from the `run` branch, before the judge, with the failure handling above.
+- [x] Run `uv run pytest` and require the whole suite to pass.
+- [x] Commit: `feat: add the stats command and update it on the weekly run`.
 
 ## Task 3 — Serve and show the trend on the review page
 

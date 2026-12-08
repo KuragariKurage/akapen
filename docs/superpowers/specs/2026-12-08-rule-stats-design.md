@@ -135,7 +135,7 @@ akapen stats [--weeks N] [--json]
 
 `rules` lists the detecting rules of the current rules file. `counts` and `rates` have one value per listed week. A value is `null` when the week's bucket has no entry for the rule, and a rate is also `null` when the week has no characters. Labels that are stored but no longer in the rules file are left out.
 
-Rules are ordered by the unrounded rate in the latest complete week, highest first. A missing rate counts as zero. Ties are ordered by the total count over the listed weeks, then by the order in the rules file. When no complete week is listed, the partial week is used.
+Rules are ordered by the unrounded rate in the latest complete week, highest first. A missing rate counts as zero. Ties are ordered by the total count over the listed weeks, then by rule order: word rules first, then usage rules, each in file order. When no complete week is listed, the partial week is used.
 
 Text output shows the same data.
 
@@ -212,7 +212,7 @@ Update the README: the feature list, a short section on `stats`, the command tab
 | A stored file that cannot be parsed | `stats` exits 1 with the reason; the file is unchanged |
 | `stats --json` | The object described above, weeks oldest first, the current week partial |
 | A stored week that has no entry for a newer rule | `null` in that rule's `counts` and `rates` for the week |
-| Rule order | By unrounded rate in the latest complete week, then total count, then file order |
+| Rule order | By unrounded rate in the latest complete week, then total count, then word rules first and usage rules second, each in file order |
 | Text output | Header with `*` on the partial week, one row per matching rule, the `検出なし` line |
 | `stats --weeks 4` | Four weeks are recounted and listed |
 | No week in the listed range | The empty message; exit 0 |

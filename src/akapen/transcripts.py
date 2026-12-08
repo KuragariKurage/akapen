@@ -248,14 +248,9 @@ def transcript_paths() -> Iterator[tuple[str, Path]]:
 
 
 def assistant_replies(since: datetime, now: datetime) -> Iterator[Message]:
-    start = since.astimezone(UTC)
-    end = now.astimezone(UTC)
     for source, path in transcript_paths():
         for message in eligible_messages(path, source):
-            if (
-                message.role == "assistant"
-                and start <= message.when.astimezone(UTC) <= end
-            ):
+            if message.role == "assistant" and since <= message.when <= now:
                 yield message
 
 
