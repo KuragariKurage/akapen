@@ -8,6 +8,7 @@ from akapen.lists import LIST_MARKER, SENTENCE_END, bracket_spans, visible_lengt
 from akapen.markup import JAPANESE
 
 HEADING = re.compile(r"^[ \t]*#{1,6} ")
+JAPANESE_SHARE_DENOMINATOR = 5
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,12 @@ def sentence_spans(visible: str, offset: int) -> Iterator[tuple[int, int]]:
     yield offset, len(visible)
 
 
+def has_minimum_japanese_share(prose: str) -> bool:
+    visible_count = sum(char != "\0" and not char.isspace() for char in prose)
+    japanese_count = len(JAPANESE.findall(prose))
+    return 0 < visible_count <= japanese_count * JAPANESE_SHARE_DENOMINATOR
+
+
 def line_sentences(line: str, visible: str, number: int) -> Iterator[Sentence]:
     if HEADING.match(visible) or visible.lstrip(" \t\0").startswith("|"):
         return
@@ -41,7 +48,7 @@ def line_sentences(line: str, visible: str, number: int) -> Iterator[Sentence]:
         trimmed_start = start + len(span) - len(span.lstrip())
         trimmed_end = start + len(span.rstrip())
         prose = visible[trimmed_start:trimmed_end]
-        if JAPANESE.search(prose):
+        if has_minimum_japanese_share(prose):
             yield Sentence(number, line[trimmed_start:trimmed_end], prose)
 
 

@@ -97,6 +97,57 @@ def test_a_sentence_without_a_japanese_character_is_not_read() -> None:
     assert sentences == [Sentence(1, "次を読む", "次を読む")]
 
 
+def test_an_english_sentence_with_one_japanese_word_is_not_read() -> None:
+    # Arrange
+    text = (
+        "The schedule includes 日程 and a reminder to confirm the date "
+        "with everyone before sending the notice to the entire group."
+    )
+
+    # Act
+    sentences = read_sentences(text, mask_markup(text))
+
+    # Assert
+    assert sentences == []
+
+
+def test_a_sentence_with_exactly_one_fifth_japanese_is_read() -> None:
+    # Arrange
+    text = f"{'日程' * 10} \t{'a' * 80}。"
+
+    # Act
+    sentences = read_sentences(text, mask_markup(text))
+
+    # Assert
+    assert [sentence.text for sentence in sentences] == [text.removesuffix("。")]
+
+
+def test_a_sentence_with_less_than_one_fifth_japanese_is_not_read() -> None:
+    # Arrange
+    text = f"{'日程' * 10} \t{'a' * 81}。"
+
+    # Act
+    sentences = read_sentences(text, mask_markup(text))
+
+    # Assert
+    assert sentences == []
+
+
+def test_masked_text_does_not_lower_the_japanese_share() -> None:
+    # Arrange
+    prose = "設定を確認して結果を知らせる"
+    first_code = "a" * 40
+    last_code = "b" * (100 - len(prose) - len(first_code))
+    text = f"`{first_code}`{prose}`{last_code}` https://example.test/details。"
+
+    # Act
+    sentences = read_sentences(text, mask_markup(text))
+
+    # Assert
+    (sentence,) = sentences
+    assert sentence_length(sentence) == 100
+
+
 def test_code_span_text_counts_toward_the_length() -> None:
     # Arrange
     text = "`status?`を読む。"

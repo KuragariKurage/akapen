@@ -17,6 +17,14 @@ from akapen.rules import Rule, RulesError, RuleSet, label_words, load_rules
 MODES = ("prompt", "pre-tool", "post-edit", "stop")
 PUBLISH_COMMAND = re.compile(r"\bgh\s+(pr|issue)\s+(create|edit|comment)\b")
 PUBLISH_BODY_FLAGS = {"-b", "--body"}
+SHELL_WORD_PART = re.compile(
+    r"""'[^'\n]*'|"(?:\\.|[^"\\\n])*"|\\.|[^ \t\n|&;()<>'"\\]+"""
+)
+SHELL_TOKEN = re.compile(
+    rf"(?<!<)<<(?P<strip_tabs>-?)[ \t]*(?P<delimiter>(?:{SHELL_WORD_PART.pattern})+)"
+    r"""|\\[\s\S]|'[^']*'|"|\$\(|[()]|(?<!\S)#[^\n]*"""
+)
+QUOTED_SHELL_TOKEN = re.compile(r'\\[\s\S]|"|\$\(')
 POST_EDIT_FIELDS = {"Write": "content", "Edit": "new_string"}
 PATCH_FILE_HEADERS = {"*** Add File", "*** Update File", "*** Delete File"}
 DOCUMENT_SUFFIXES = {".md", ".mdx", ".markdown", ".txt", ".html", ".htm"}
@@ -165,10 +173,8 @@ def stop_text(payload: dict[str, object]) -> str:
     return "\n".join(messages or ())
 
 
-def literal_publish_body(command: str) -> str | None:
-    if (publication := PUBLISH_COMMAND.search(command)) is None:
-        return None
-    args = shlex.shlex(command[publication.end() :], posix=True, punctuation_chars=True)
+def literal_publish_body(arguments: str) -> str | None:
+    args = shlex.shlex(arguments, posix=True, punctuation_chars=True)
     args.whitespace_split = True
     try:
         for argument in args:
@@ -185,14 +191,68 @@ def literal_publish_body(command: str) -> str | None:
     return None
 
 
+def here_document_opener(arguments: str) -> re.Match[str] | None:
+    quoted = False
+    enclosing_quotes: list[bool] = []
+    offset = 0
+    while token := (QUOTED_SHELL_TOKEN if quoted else SHELL_TOKEN).search(
+        arguments, offset
+    ):
+        offset = token.end()
+        match token[0]:
+            case '"':
+                quoted = not quoted
+            case "$(" | "(":
+                enclosing_quotes.append(quoted)
+                quoted = False
+            case ")" if enclosing_quotes:
+                quoted = enclosing_quotes.pop()
+            case _ if token.lastgroup == "delimiter":
+                return token
+    return None
+
+
+def unquote_delimiter_part(part: str) -> str:
+    if part.startswith("'"):
+        return part[1:-1]
+    if part.startswith('"'):
+        return re.sub(r'\\([\\$`"])', r"\1", part[1:-1])
+    return part.removeprefix("\\")
+
+
+def here_document_body(arguments: str) -> str | None:
+    if (opener := here_document_opener(arguments)) is None:
+        return None
+
+    delimiter = "".join(
+        unquote_delimiter_part(part)
+        for part in SHELL_WORD_PART.findall(opener["delimiter"])
+    )
+    _, newline, remainder = arguments[opener.end() :].partition("\n")
+    if not newline:
+        return None
+    lines = remainder.split("\n")
+    for index, line in enumerate(lines):
+        closing = line.lstrip("\t") if opener["strip_tabs"] else line
+        if closing == delimiter:
+            return "\n".join(lines[:index])
+    return None
+
+
 def command_hits(
     text: str, rules: tuple[Rule, ...], usage_rules: tuple[Rule, ...]
 ) -> list[Hit]:
     checks = tuple(rule for rule in usage_rules if rule.check is not None)
-    if not checks or (body := literal_publish_body(text)) is None:
+    if not checks or (publication := PUBLISH_COMMAND.search(text)) is None:
         return find_hits(text, rules=rules, usage_rules=usage_rules)
+    arguments = text[publication.end() :]
+    body = literal_publish_body(arguments)
+    if body is None:
+        body = here_document_body(arguments)
     patterns = tuple(rule for rule in usage_rules if rule.pattern is not None)
     wording_hits = find_hits(text, rules=rules, usage_rules=patterns)
+    if not body:
+        return wording_hits
     structure_hits = find_hits(body, rules=(), usage_rules=checks)
     return sorted((*wording_hits, *structure_hits), key=lambda hit: hit.line)
 

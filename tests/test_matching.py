@@ -111,7 +111,7 @@ def test_reports_no_hits_in_empty_text() -> None:
 
 def test_reports_all_hits_in_source_order_with_line_numbers() -> None:
     # Arrange
-    text = "版と関所\n> 床\n" + "a" * 55 + "テストが落ちる"
+    text = "版と関所\n> 床\n" + "a" * 49 + "この場合にはテストが落ちる"
 
     # Act
     hits = template_hits(text)
