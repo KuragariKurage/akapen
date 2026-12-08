@@ -12,6 +12,7 @@ from typing import NoReturn, TextIO
 
 from akapen.matching import Hit, detecting, find_hits
 from akapen.paths import session_dir
+from akapen.project_levels import rules_for_project
 from akapen.rules import Rule, RulesError, RuleSet, label_words, load_rules
 
 MODES = ("prompt", "pre-tool", "post-edit", "stop")
@@ -468,6 +469,13 @@ def run(mode: str, stdin: TextIO, doc: str | None = None) -> int:
         payload = json.load(stdin, parse_constant=reject_invalid_constant)
         if not isinstance(payload, dict):
             return 0
+        cwd = payload.get("cwd")
+        try:
+            rule_set = rules_for_project(
+                rule_set, cwd if isinstance(cwd, str) and cwd else os.curdir
+            )
+        except RulesError:
+            pass
         output = hook_output(mode, payload, rule_set, doc)
         if output is not None:
             print(json.dumps(output))
