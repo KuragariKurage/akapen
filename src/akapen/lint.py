@@ -1,7 +1,6 @@
 """Check files and standard input against the configured writing rules."""
 
 import json
-import os
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -68,7 +67,7 @@ def print_reports(reports: list[Report], counts: dict[str, int], as_json: bool) 
 
 def lint(paths: list[str], rules: Path, as_json: bool, fail_on: str) -> int:
     try:
-        rule_set = load_rules(rules).for_directory(os.curdir)
+        rule_set = load_rules(rules)
         inputs = [(path, read_input(path)) for path in paths or ["-"]]
     except (RulesError, OSError) as error:
         print(f"akapen lint: {error}", file=sys.stderr)

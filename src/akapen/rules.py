@@ -1,16 +1,14 @@
 """Load and validate the banned-word rules file."""
 
-import os
 import re
 import tomllib
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from akapen.paths import rules_path
 
 KINDS = ("word", "usage")
-SCOPE_KEYS = frozenset({"path", "levels"})
 KNOWN_FILTERS = frozenset({"standalone-noun"})
 SENTENCE_LENGTH = "sentence-length"
 KNOWN_CHECKS = frozenset({"list-item-sentences", "list-length-ratio", SENTENCE_LENGTH})
@@ -32,7 +30,6 @@ ALLOWED_KEYS = frozenset(
     }
 )
 QUALIFIER = re.compile(r"（[^）]*）")
-type Level = Literal["error", "warn"]
 
 
 class RulesError(ValueError):
@@ -49,7 +46,7 @@ class Rule:
     filter: str | None = None
     hits: tuple[str, ...] = ()
     misses: tuple[str, ...] = ()
-    level: Level = "error"
+    level: Literal["error", "warn"] = "error"
     check: str | None = None
     threshold: float | None = None
     min_length: int = 0
@@ -62,16 +59,9 @@ class Rule:
 
 
 @dataclass(frozen=True)
-class Scope:
-    path: Path
-    levels: tuple[tuple[str, Level], ...]
-
-
-@dataclass(frozen=True)
 class RuleSet:
     words: tuple[Rule, ...] = ()
     usages: tuple[Rule, ...] = ()
-    scopes: tuple[Scope, ...] = ()
 
     @property
     def required(self) -> "RuleSet":
@@ -83,36 +73,6 @@ class RuleSet:
     @property
     def all(self) -> tuple[Rule, ...]:
         return (*self.words, *self.usages)
-
-    def for_directory(self, directory: str | Path) -> "RuleSet":
-        if not self.scopes:
-            return self
-        path = normalize_path(str(directory))
-        matching_scopes = sorted(
-            (scope for scope in self.scopes if path.is_relative_to(scope.path)),
-            key=lambda scope: len(scope.path.parts),
-        )
-        levels = {
-            label: level for scope in matching_scopes for label, level in scope.levels
-        }
-        if not levels:
-            return self
-
-        def scoped_rule(rule: Rule) -> Rule:
-            level = levels.get(rule.label)
-            return rule if level is None else replace(rule, level=level)
-
-        return RuleSet(
-            words=tuple(scoped_rule(rule) for rule in self.words),
-            usages=tuple(scoped_rule(rule) for rule in self.usages),
-        )
-
-
-def normalize_path(path: str) -> Path:
-    if path.startswith("~"):
-        path = str(Path.home() / path[1:].lstrip("/"))
-    # abspath leaves two leading slashes intact on POSIX.
-    return Path("/" + os.path.abspath(path).lstrip("/"))
 
 
 def label_words(label: str) -> list[str]:
@@ -248,48 +208,8 @@ def parse_rule(kind: str, index: int, entry: object) -> Rule:
     )
 
 
-def parse_scope(entry: object, labels: set[str], where: str) -> Scope:
-    if not isinstance(entry, dict):
-        raise RulesError(f"{where}: entry must be a table")
-    if unknown := sorted(set(entry) - SCOPE_KEYS):
-        raise RulesError(f"{where}: unknown key(s) {', '.join(unknown)}")
-    if missing := sorted(SCOPE_KEYS - set(entry)):
-        raise RulesError(f"{where}: missing key(s) {', '.join(missing)}")
-    source = required_string(entry, "path", where)
-    if source != "~" and not source.startswith(("/", "~/")):
-        raise RulesError(
-            f"{where}: 'path' must be absolute, be '~', or start with '~/'"
-        )
-    try:
-        path = normalize_path(source)
-    except (OSError, RuntimeError) as error:
-        raise RulesError(f"{where}: cannot normalize 'path': {error}") from error
-    levels = entry["levels"]
-    if not isinstance(levels, dict) or not levels:
-        raise RulesError(f"{where}: 'levels' must be a table with at least one rule")
-    for label, level in levels.items():
-        if label not in labels:
-            raise RulesError(f"{where}: unknown rule label {label!r}")
-        if level not in ("error", "warn"):
-            raise RulesError(f"{where}: level for {label!r} must be 'error' or 'warn'")
-    return Scope(path, tuple(levels.items()))
-
-
-def parse_scopes(entries: object, labels: set[str]) -> tuple[Scope, ...]:
-    if not isinstance(entries, list):
-        raise RulesError("'scope' must be an array of tables")
-    scopes: dict[Path, Scope] = {}
-    for index, entry in enumerate(entries):
-        where = f"scope[{index}]"
-        scope = parse_scope(entry, labels, where)
-        if scope.path in scopes:
-            raise RulesError(f"{where}: duplicate path {str(scope.path)!r}")
-        scopes[scope.path] = scope
-    return tuple(scopes.values())
-
-
 def parse_rules(data: dict[str, object]) -> RuleSet:
-    if unknown := sorted(set(data) - {*KINDS, "scope"}):
+    if unknown := sorted(set(data) - set(KINDS)):
         raise RulesError(f"unknown top-level key(s) {', '.join(unknown)}")
     parsed: dict[str, tuple[Rule, ...]] = {}
     for kind in KINDS:
@@ -305,7 +225,7 @@ def parse_rules(data: dict[str, object]) -> RuleSet:
         if entry.label in seen:
             raise RulesError(f"duplicate label '{entry.label}'")
         seen.add(entry.label)
-    return replace(rule_set, scopes=parse_scopes(data.get("scope", []), seen))
+    return rule_set
 
 
 def load_rules(path: Path | None = None) -> RuleSet:

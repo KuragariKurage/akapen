@@ -468,10 +468,6 @@ def run(mode: str, stdin: TextIO, doc: str | None = None) -> int:
         payload = json.load(stdin, parse_constant=reject_invalid_constant)
         if not isinstance(payload, dict):
             return 0
-        cwd = payload.get("cwd")
-        rule_set = rule_set.for_directory(
-            cwd if isinstance(cwd, str) and cwd else os.curdir
-        )
         output = hook_output(mode, payload, rule_set, doc)
         if output is not None:
             print(json.dumps(output))
