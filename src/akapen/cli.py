@@ -119,7 +119,7 @@ def review_command(args: argparse.Namespace, reports: Path) -> int:
     if args.command == "mark-applied":
         mark_applied(path, lock_dir, args.ids)
         return 0
-    return review(path, lock_dir, args.idle_timeout, args.no_open)
+    return review(path, lock_dir, args.idle_timeout, args.no_open, report_dir)
 
 
 def weekly_command(args: argparse.Namespace) -> int:
