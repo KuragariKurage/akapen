@@ -516,3 +516,52 @@ def test_structure_check_without_hits_is_rejected_with_the_rule_location(
     # Assert
     assert "usage[0] 'list layout'" in str(raised.value)
     assert "'check' requires at least one 'hits' example" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("settings", "reason"),
+    [
+        (
+            "threshold = 100\nmin_length = 5\n",
+            "'min_length' requires 'list-length-ratio'",
+        ),
+        ("", "'threshold' must be a positive number"),
+    ],
+    ids=["min-length", "missing-threshold"],
+)
+def test_sentence_length_with_min_length_or_without_threshold_is_rejected_with_the_rule_location(
+    tmp_path: Path, settings: str, reason: str
+) -> None:
+    # Arrange
+    path = write_rules(
+        tmp_path,
+        PATTERNLESS_USAGE
+        + '[[usage]]\nlabel = "Long sentence"\ncheck = "sentence-length"\n'
+        + settings
+        + 'suggestion = "Split the sentence"\nhits = ["長い文"]\n',
+    )
+
+    # Act
+    with pytest.raises(RulesError) as caught:
+        load_rules(path)
+
+    # Assert
+    assert str(caught.value) == f"usage[1] 'Long sentence': {reason}"
+
+
+def test_a_sentence_length_rule_loads_with_its_threshold(tmp_path: Path) -> None:
+    # Arrange
+    path = write_rules(
+        tmp_path,
+        '[[usage]]\nlabel = "Long sentence"\ncheck = "sentence-length"\n'
+        'threshold = 100\nsuggestion = "Split the sentence"\n'
+        f'hits = ["{"確" * 100}。"]\n',
+    )
+
+    # Act
+    rule_set = load_rules(path)
+
+    # Assert
+    (rule,) = rule_set.usages
+    assert rule.check == "sentence-length"
+    assert rule.threshold == 100

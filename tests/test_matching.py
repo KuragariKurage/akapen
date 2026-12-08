@@ -530,3 +530,213 @@ def test_an_indented_code_or_quoted_list_does_not_make_its_parent_list_uneven(
 
     # Assert
     assert hits == []
+
+
+@pytest.fixture
+def sentence_rules(tmp_path: Path) -> Path:
+    path = tmp_path / "rules.toml"
+    path.write_text(
+        '[[usage]]\nlabel = "Long sentence"\ncheck = "sentence-length"\n'
+        'threshold = 100\nsuggestion = "Split the sentence"\n'
+        'reason_pattern = "が、"\nreason_suggestion = "Split at the conjunction"\n'
+        f'hits = ["{"確" * 100}。"]\n',
+        encoding="utf-8",
+    )
+    return path
+
+
+def sentence_hits_for(text: str, rules_path: Path) -> list[Hit]:
+    rules = load_rules(rules_path)
+    return find_hits(text, rules=rules.words, usage_rules=rules.usages)
+
+
+def test_a_100_character_sentence_is_reported_at_threshold_100_with_its_length(
+    sentence_rules: Path,
+) -> None:
+    # Arrange
+    text = "確" * 100 + "。"
+
+    # Act
+    hits = sentence_hits_for(text, sentence_rules)
+
+    # Assert
+    assert hits == [Hit(1, "Long sentence", "100 字", "確" * 40)]
+
+
+def test_a_99_character_sentence_is_not_reported_at_threshold_100(
+    sentence_rules: Path,
+) -> None:
+    # Arrange
+    text = "確" * 99 + "。"
+
+    # Act
+    hits = sentence_hits_for(text, sentence_rules)
+
+    # Assert
+    assert hits == []
+
+
+def test_two_60_character_sentences_on_one_line_are_not_reported_at_threshold_100(
+    sentence_rules: Path,
+) -> None:
+    # Arrange
+    text = "確" * 60 + "。" + "認" * 60 + "。"
+
+    # Act
+    hits = sentence_hits_for(text, sentence_rules)
+
+    # Assert
+    assert hits == []
+
+
+def test_a_long_sentence_with_code_spans_is_reported_and_counts_the_code_text(
+    sentence_rules: Path,
+) -> None:
+    # Arrange
+    text = "確" * 40 + "`result?`" + "認" * 35 + "`status`" + "済" * 12 + "。"
+
+    # Act
+    hits = sentence_hits_for(text, sentence_rules)
+
+    # Assert
+    assert hits == [Hit(1, "Long sentence", "100 字", "確" * 40)]
+
+
+@pytest.mark.parametrize("linked", [True, False], ids=["link-target", "bare-url"])
+def test_a_sentence_long_only_by_a_link_target_or_a_bare_url_is_not_reported(
+    sentence_rules: Path, linked: bool
+) -> None:
+    # Arrange
+    url = "https://example.test/" + "path" * 30
+    text = f"予定は[こちら]({url})です。" if linked else f"予定は {url} です。"
+
+    # Act
+    hits = sentence_hits_for(text, sentence_rules)
+
+    # Assert
+    assert hits == []
+
+
+@pytest.mark.parametrize("markup", ["# {}", "  | {} |", "> {}", "```\n{}\n```"])
+def test_a_long_heading_table_row_quoted_line_or_code_block_line_is_not_reported(
+    sentence_rules: Path, markup: str
+) -> None:
+    # Arrange
+    text = markup.format("確" * 110 + "。")
+
+    # Act
+    hits = sentence_hits_for(text, sentence_rules)
+
+    # Assert
+    assert hits == []
+
+
+def test_a_long_line_without_japanese_is_not_reported(sentence_rules: Path) -> None:
+    # Arrange
+    text = "A" * 120
+
+    # Act
+    hits = sentence_hits_for(text, sentence_rules)
+
+    # Assert
+    assert hits == []
+
+
+def test_a_long_second_sentence_in_a_list_item_is_reported_at_the_item_line(
+    sentence_rules: Path,
+) -> None:
+    # Arrange
+    text = "予定です。\n\n- [x] 案を選ぶ。" + "認" * 100 + "。"
+
+    # Act
+    hits = sentence_hits_for(text, sentence_rules)
+
+    # Assert
+    assert hits == [Hit(3, "Long sentence", "100 字", "認" * 40)]
+
+
+def test_a_long_sentence_split_across_two_lines_is_not_reported(
+    sentence_rules: Path,
+) -> None:
+    # Arrange
+    text = "確" * 60 + "\n" + "認" * 60 + "。"
+
+    # Act
+    hits = sentence_hits_for(text, sentence_rules)
+
+    # Assert
+    assert hits == []
+
+
+@pytest.mark.parametrize(
+    ("marker", "advice"),
+    [("が、", "Split at the conjunction"), ("ので", None), ("`が、`", None)],
+)
+def test_a_sentence_length_hit_carries_reason_advice_only_when_the_marker_matches(
+    sentence_rules: Path, marker: str, advice: str | None
+) -> None:
+    # Arrange
+    text = "確" * 50 + marker + "認" * 48 + "。"
+
+    # Act
+    hits = sentence_hits_for(text, sentence_rules)
+
+    # Assert
+    assert hits == [Hit(1, "Long sentence", "100 字", "確" * 40, advice)]
+
+
+@pytest.mark.parametrize("warn_first", [True, False])
+def test_a_sentence_matching_two_length_rules_is_reported_once_by_the_higher_threshold(
+    sentence_rules: Path, warn_first: bool
+) -> None:
+    # Arrange
+    required = sentence_rules.read_text(encoding="utf-8")
+    warning = required.replace("Long sentence", "Advisory length").replace(
+        "threshold = 100", 'threshold = 60\nlevel = "warn"'
+    )
+    both = warning + required if warn_first else required + warning
+    sentence_rules.write_text(
+        both + required.replace("Long sentence", "Equal threshold"), encoding="utf-8"
+    )
+    text = "確" * 120 + "。"
+
+    # Act
+    hits = sentence_hits_for(text, sentence_rules)
+
+    # Assert
+    assert hits == [Hit(1, "Long sentence", "120 字", "確" * 40)]
+
+
+def test_a_100_character_line_without_a_final_mark_is_reported(
+    sentence_rules: Path,
+) -> None:
+    # Arrange
+    text = "確" * 100
+
+    # Act
+    hits = sentence_hits_for(text, sentence_rules)
+
+    # Assert
+    assert hits == [Hit(1, "Long sentence", "100 字", "確" * 40)]
+
+
+def test_crlf_line_endings_give_the_same_sentence_reports_and_line_numbers(
+    sentence_rules: Path,
+) -> None:
+    # Arrange
+    lf = f"# {'確' * 100}\n\n{'認' * 100}。\n- {'済' * 101}\n"
+    crlf = lf.replace("\n", "\r\n")
+
+    # Act
+    lf_hits = sentence_hits_for(lf, sentence_rules)
+    crlf_hits = sentence_hits_for(crlf, sentence_rules)
+
+    # Assert
+    assert (
+        crlf_hits
+        == lf_hits
+        == [
+            Hit(3, "Long sentence", "100 字", "認" * 40),
+            Hit(4, "Long sentence", "101 字", "済" * 40),
+        ]
+    )

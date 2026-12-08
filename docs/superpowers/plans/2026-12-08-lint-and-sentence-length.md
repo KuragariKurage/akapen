@@ -211,11 +211,11 @@ A sentence is reported when its length is equal to or above the threshold. When 
 
 For the literal body test, put a 95-character sentence in the body of a one-line command, so the whole command line is over 100 characters and the body alone is not. Hook tests go through `support.run_hook` with a rules file under `tmp_path`.
 
-- [ ] Write the tests in the table above.
-- [ ] Run the four test files with `uv run pytest`. Expect failures on the unknown check.
-- [ ] Add the check name in `rules.py` and the sentence reports in `matching.py`.
-- [ ] Run `uv run pytest` and require the whole suite to pass.
-- [ ] Commit: `feat: report long sentences with the sentence-length check`.
+- [x] Write the tests in the table above.
+- [x] Run the four test files with `uv run pytest`. Expect failures on the unknown check.
+- [x] Add the check name in `rules.py` and the sentence reports in `matching.py`.
+- [x] Run `uv run pytest` and require the whole suite to pass.
+- [x] Commit: `feat: report long sentences with the sentence-length check`.
 
 ## Task 4 — Ship the rules, the document text and the message header
 

@@ -10,7 +10,8 @@ from akapen.paths import rules_path
 
 KINDS = ("word", "usage")
 KNOWN_FILTERS = frozenset({"standalone-noun"})
-KNOWN_CHECKS = frozenset({"list-item-sentences", "list-length-ratio"})
+SENTENCE_LENGTH = "sentence-length"
+KNOWN_CHECKS = frozenset({"list-item-sentences", "list-length-ratio", SENTENCE_LENGTH})
 ALLOWED_KEYS = frozenset(
     {
         "level",

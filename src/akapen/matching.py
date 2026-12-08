@@ -1,4 +1,4 @@
-"""Report wording and list structure issues in document text."""
+"""Report wording and writing structure issues in document text."""
 
 import re
 import unicodedata
@@ -14,7 +14,8 @@ from akapen.markup import (
     QUOTED_LINE,
     ignored_end,
 )
-from akapen.rules import Rule
+from akapen.rules import SENTENCE_LENGTH, Rule
+from akapen.sentences import Sentence, read_sentences, sentence_length
 
 
 @dataclass(frozen=True)
@@ -150,7 +151,7 @@ def detecting(rules: tuple[Rule, ...]) -> tuple[Rule, ...]:
     return tuple(entry for entry in rules if entry.detects)
 
 
-def structure_hit(rule: Rule, item: ListItem, matched: str) -> Hit:
+def structure_hit(rule: Rule, item: ListItem | Sentence, matched: str) -> Hit:
     advice = None
     if rule.reason_pattern is not None and rule.reason_pattern.search(item.visible):
         advice = rule.reason_suggestion
@@ -186,6 +187,26 @@ def list_hits(items: tuple[ListItem, ...], rule: Rule) -> Iterator[Hit]:
         yield hit
 
 
+def sentence_hits(source: str, masked: str, rules: tuple[Rule, ...]) -> Iterator[Hit]:
+    thresholds = sorted(
+        (
+            (rule.threshold, rule)
+            for rule in rules
+            if rule.check == SENTENCE_LENGTH and rule.threshold is not None
+        ),
+        key=lambda entry: entry[0],
+        reverse=True,
+    )
+    if not thresholds:
+        return
+    for sentence in read_sentences(source, masked):
+        length = sentence_length(sentence)
+        for threshold, rule in thresholds:
+            if length >= threshold:
+                yield structure_hit(rule, sentence, f"{length} 字")
+                break
+
+
 def find_hits(
     text: str,
     *,
@@ -206,10 +227,13 @@ def find_hits(
     checks = tuple(rule for rule in usage_rules if rule.check is not None)
     if not checks:
         return hits
-    hits.extend(
-        hit
-        for items in read_lists(source, masked)
-        for rule in checks
-        for hit in list_hits(items, rule)
-    )
+    list_checks = tuple(rule for rule in checks if rule.check != SENTENCE_LENGTH)
+    if list_checks:
+        hits.extend(
+            hit
+            for items in read_lists(source, masked)
+            for rule in list_checks
+            for hit in list_hits(items, rule)
+        )
+    hits.extend(sentence_hits(source, masked, checks))
     return sorted(hits, key=lambda hit: hit.line)
