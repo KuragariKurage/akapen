@@ -74,6 +74,9 @@ def run_hook(
     rules: Path,
     session_dir: Path | None = None,
     doc: str | None = None,
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
 ) -> str:
     result = subprocess.run(
         [*AKAPEN, "hook", mode, *(("--doc", doc) if doc else ())],
@@ -86,8 +89,9 @@ def run_hook(
             **os.environ,
             "AKAPEN_RULES": str(rules),
             "AKAPEN_SESSION_DIR": str(session_dir or rules.parent / "state"),
+            **(env or {}),
         },
-        cwd=rules.parent,
+        cwd=cwd or rules.parent,
         timeout=10,
     )
     assert result.returncode == 0, result.stderr
