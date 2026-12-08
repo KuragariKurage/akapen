@@ -1,0 +1,384 @@
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from support import (
+    CLAUDE,
+    CODEX,
+    NOW,
+    OLDER,
+    RECENT,
+    blocks,
+    claude,
+    codex,
+    isolated_env,
+    read_json,
+    reports_of,
+    write_transcript,
+)
+
+from akapen.rules import RuleSet, load_rules
+from akapen.stats import STATS_FILE, count_weeks, range_start, read_stats, update_stats
+
+CLOCK = datetime.fromisoformat(NOW)
+WORD_RULE = """[[word]]
+label = "旧称"
+pattern = "旧称"
+suggestion = "名称"
+hits = ["旧称"]
+
+"""
+WARN_RULE = """[[usage]]
+label = "長い説明"
+pattern = "説明"
+suggestion = "短く書く"
+hits = ["説明"]
+level = "warn"
+
+"""
+LIST_RULE = """[[usage]]
+label = "三文の項目"
+check = "list-item-sentences"
+threshold = 3
+suggestion = "短く書く"
+hits = ["- 一文です。二文です。三文です。"]
+
+"""
+GUIDANCE_RULE = """[[usage]]
+label = "案内"
+suggestion = "手順を書く"
+"""
+
+
+@pytest.fixture
+def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    env = {**isolated_env(tmp_path), "AKAPEN_RULES": str(tmp_path / "rules.toml")}
+    for name in (CLAUDE, CODEX, "AKAPEN_RULES", "AKAPEN_STATE_DIR"):
+        monkeypatch.setenv(name, env[name])
+    return env
+
+
+def rules_for(env: dict[str, str], text: str = WORD_RULE) -> RuleSet:
+    path = Path(env["AKAPEN_RULES"])
+    path.write_text(text, encoding="utf-8")
+    return load_rules()
+
+
+def claude_path(env: dict[str, str]) -> Path:
+    return Path(env[CLAUDE]) / "project/chat.jsonl"
+
+
+def test_replies_in_two_weeks_give_two_buckets_keyed_by_their_mondays(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    rules = rules_for(env)
+    write_transcript(
+        claude_path(env),
+        claude("assistant", blocks("旧称です。"), OLDER),
+        claude("assistant", blocks("説明 です。"), RECENT),
+        claude("assistant", blocks("はい。"), RECENT),
+    )
+
+    # Act
+    weeks = count_weeks(range_start(CLOCK, 2), CLOCK, rules)
+
+    # Assert
+    assert weeks == {
+        "2026-11-16": {
+            "messages": 1,
+            "characters": 5,
+            "counts": {"旧称": 1},
+            "computed_at": NOW,
+        },
+        "2026-11-23": {
+            "messages": 2,
+            "characters": 8,
+            "counts": {"旧称": 0},
+            "computed_at": NOW,
+        },
+    }
+
+
+def test_the_week_boundary_follows_the_time_zone_of_now(env: dict[str, str]) -> None:
+    # Arrange
+    rules = rules_for(env)
+    write_transcript(
+        claude_path(env),
+        claude("assistant", blocks("日曜です。"), "2026-11-22T14:59:00Z"),
+        claude("assistant", blocks("月曜日です。"), "2026-11-22T15:00:00Z"),
+    )
+
+    # Act
+    weeks = count_weeks(range_start(CLOCK, 2), CLOCK, rules)
+
+    # Assert
+    assert weeks.keys() == {"2026-11-16", "2026-11-23"}
+    assert weeks["2026-11-16"]["characters"] == 5
+    assert weeks["2026-11-23"]["characters"] == 6
+    assert all(bucket["messages"] == 1 for bucket in weeks.values())
+
+
+def test_each_matching_rule_is_counted_at_both_levels(env: dict[str, str]) -> None:
+    # Arrange
+    rules = rules_for(env, WORD_RULE + WARN_RULE + LIST_RULE)
+    reply = "- 旧称です。説明します。更新します。"
+    write_transcript(claude_path(env), claude("assistant", blocks(reply)))
+
+    # Act
+    weeks = count_weeks(range_start(CLOCK, 1), CLOCK, rules)
+
+    # Assert
+    assert weeks["2026-11-23"]["counts"] == {"旧称": 1, "長い説明": 1, "三文の項目": 1}
+
+
+def test_a_word_in_a_code_span_or_a_quoted_line_is_not_counted(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    rules = rules_for(env)
+    reply = "説明です。 `旧称`\n> 旧称です。\nhttps://example.test/旧称"
+    write_transcript(claude_path(env), claude("assistant", blocks(reply)))
+
+    # Act
+    weeks = count_weeks(range_start(CLOCK, 1), CLOCK, rules)
+
+    # Assert
+    assert weeks["2026-11-23"]["counts"] == {"旧称": 0}
+    assert weeks["2026-11-23"]["characters"] == 5
+
+
+def test_non_japanese_user_and_sidechain_messages_are_not_counted(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    rules = rules_for(
+        env, WORD_RULE.replace('pattern = "旧称"', 'pattern = "旧称|name"')
+    )
+    write_transcript(
+        claude_path(env),
+        claude("assistant", blocks("The name has changed.")),
+        claude("user", "旧称ですか？"),
+        claude("assistant", blocks("旧称です。"), isSidechain=True),
+        claude("assistant", blocks("名称です。")),
+    )
+
+    # Act
+    weeks = count_weeks(range_start(CLOCK, 1), CLOCK, rules)
+
+    # Assert
+    assert weeks["2026-11-23"] == {
+        "messages": 1,
+        "characters": 5,
+        "counts": {"旧称": 0},
+        "computed_at": NOW,
+    }
+
+
+def test_a_codex_final_answer_is_counted(env: dict[str, str]) -> None:
+    # Arrange
+    rules = rules_for(env)
+    write_transcript(
+        Path(env[CODEX]) / "2026/11/chat.jsonl",
+        codex("assistant", "旧称を調べます。", "commentary"),
+        codex("assistant", "旧称です。", "final_answer"),
+    )
+
+    # Act
+    weeks = count_weeks(range_start(CLOCK, 1), CLOCK, rules)
+
+    # Assert
+    assert weeks["2026-11-23"] == {
+        "messages": 1,
+        "characters": 5,
+        "counts": {"旧称": 1},
+        "computed_at": NOW,
+    }
+
+
+def test_a_detecting_rule_without_a_match_has_a_zero_entry(env: dict[str, str]) -> None:
+    # Arrange
+    rules = rules_for(env, WORD_RULE + WARN_RULE)
+    write_transcript(claude_path(env), claude("assistant", blocks("旧称です。")))
+
+    # Act
+    weeks = count_weeks(range_start(CLOCK, 1), CLOCK, rules)
+
+    # Assert
+    assert weeks["2026-11-23"]["counts"] == {"旧称": 1, "長い説明": 0}
+
+
+def test_a_guidance_only_rule_has_no_entry(env: dict[str, str]) -> None:
+    # Arrange
+    rules = rules_for(env, WORD_RULE + GUIDANCE_RULE)
+    write_transcript(
+        claude_path(env),
+        claude("assistant", blocks("案内です。"), OLDER),
+        claude("assistant", blocks("案内です。"), RECENT),
+    )
+
+    # Act
+    weeks = count_weeks(range_start(CLOCK, 2), CLOCK, rules)
+
+    # Assert
+    assert len(weeks) == 2
+    assert all(bucket["counts"] == {"旧称": 0} for bucket in weeks.values())
+
+
+def test_replies_outside_the_range_or_after_now_are_not_counted(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    rules = rules_for(env)
+    write_transcript(
+        claude_path(env),
+        claude("assistant", blocks("旧称です。"), "2026-11-22T14:59:59Z"),
+        claude("assistant", blocks("名称です。"), "2026-11-22T15:00:00Z"),
+        claude("assistant", blocks("名称です。"), "2026-11-27T08:00:00Z"),
+        claude("assistant", blocks("旧称です。"), "2026-11-27T08:00:01Z"),
+    )
+
+    # Act
+    weeks = count_weeks(range_start(CLOCK, 1), CLOCK, rules)
+
+    # Assert
+    assert weeks == {
+        "2026-11-23": {
+            "messages": 2,
+            "characters": 10,
+            "counts": {"旧称": 0},
+            "computed_at": NOW,
+        }
+    }
+
+
+def test_the_first_update_creates_the_stored_file(env: dict[str, str]) -> None:
+    # Arrange
+    rules = rules_for(env)
+    reports = reports_of(env)
+    write_transcript(claude_path(env), claude("assistant", blocks("旧称です。")))
+
+    # Act
+    updated = update_stats(reports, CLOCK, 2, rules)
+
+    # Assert
+    assert (
+        read_json(reports / STATS_FILE)
+        == updated
+        == {
+            "weeks": {
+                "2026-11-23": {
+                    "messages": 1,
+                    "characters": 5,
+                    "counts": {"旧称": 1},
+                    "computed_at": NOW,
+                }
+            }
+        }
+    )
+
+
+def test_a_recount_with_as_many_messages_replaces_the_bucket_and_counts_a_new_rule(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    rules = rules_for(env)
+    reports = reports_of(env)
+    write_transcript(claude_path(env), claude("assistant", blocks("旧称の説明です。")))
+    update_stats(reports, CLOCK, 2, rules)
+    new_rules = rules_for(env, WORD_RULE + WARN_RULE)
+    later = datetime.fromisoformat("2026-11-28T17:00:00+09:00")
+
+    # Act
+    update_stats(reports, later, 2, new_rules)
+
+    # Assert
+    assert read_stats(reports)["weeks"]["2026-11-23"] == {
+        "messages": 1,
+        "characters": 8,
+        "counts": {"旧称": 1, "長い説明": 1},
+        "computed_at": later.isoformat(),
+    }
+
+
+def test_a_recount_with_fewer_messages_keeps_the_stored_bucket(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    rules = rules_for(env)
+    reports = reports_of(env)
+    path = claude_path(env)
+    surviving = claude("assistant", blocks("名称です。"))
+    write_transcript(path, surviving, claude("assistant", blocks("旧称です。")))
+    first = update_stats(reports, CLOCK, 1, rules)
+    write_transcript(path, surviving)
+
+    # Act
+    update_stats(reports, CLOCK, 1, rules)
+
+    # Assert
+    assert read_stats(reports) == first
+    assert first["weeks"]["2026-11-23"]["messages"] == 2
+
+
+def test_a_stored_week_outside_the_range_is_untouched(env: dict[str, str]) -> None:
+    # Arrange
+    rules = rules_for(env)
+    reports = reports_of(env)
+    write_transcript(claude_path(env), claude("assistant", blocks("旧称です。"), OLDER))
+    first = update_stats(reports, CLOCK, 2, rules)
+    write_transcript(claude_path(env), claude("assistant", blocks("名称です。")))
+
+    # Act
+    update_stats(reports, CLOCK, 1, rules)
+
+    # Assert
+    weeks = read_stats(reports)["weeks"]
+    assert weeks.keys() == {"2026-11-16", "2026-11-23"}
+    assert weeks["2026-11-16"] == first["weeks"]["2026-11-16"]
+    assert weeks["2026-11-23"]["counts"] == {"旧称": 0}
+
+
+def test_a_broken_transcript_line_is_skipped_and_other_replies_are_counted(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    rules = rules_for(env)
+    path = claude_path(env)
+    undated = claude("assistant", blocks("旧称です。"))
+    del undated["timestamp"]
+    write_transcript(
+        path,
+        claude("assistant", blocks("旧称です。")),
+        undated,
+        claude("assistant", blocks("名称です。")),
+    )
+    first, rest = path.read_text(encoding="utf-8").split("\n", 1)
+    path.write_text(f"{first}\n{{broken json\n{rest}", encoding="utf-8")
+
+    # Act
+    weeks = count_weeks(range_start(CLOCK, 1), CLOCK, rules)
+
+    # Assert
+    assert weeks["2026-11-23"] == {
+        "messages": 2,
+        "characters": 10,
+        "counts": {"旧称": 1},
+        "computed_at": NOW,
+    }
+
+
+def test_a_week_without_japanese_replies_gets_no_bucket(env: dict[str, str]) -> None:
+    # Arrange
+    rules = rules_for(env)
+    write_transcript(
+        claude_path(env),
+        claude("assistant", blocks("The name has changed."), OLDER),
+        claude("assistant", blocks("名称です。"), RECENT),
+    )
+
+    # Act
+    weeks = count_weeks(range_start(CLOCK, 2), CLOCK, rules)
+
+    # Assert
+    assert weeks.keys() == {"2026-11-23"}

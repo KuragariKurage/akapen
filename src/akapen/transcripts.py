@@ -237,18 +237,33 @@ def newest_sample(replies: list[tuple[datetime, str]]) -> list[str]:
     return sample
 
 
-def scan_transcripts(since: datetime, now: datetime) -> dict[str, Any]:
-    claude = claude_projects()
-    codex = codex_sessions()
-    flags: list[tuple[datetime, dict[str, str]]] = []
-    replies: list[tuple[datetime, str]] = []
+def transcript_paths() -> Iterator[tuple[str, Path]]:
     for source, paths in (
-        ("claude", claude.glob("*/*.jsonl")),
-        ("codex", codex.rglob("*.jsonl")),
+        ("claude", claude_projects().glob("*/*.jsonl")),
+        ("codex", codex_sessions().rglob("*.jsonl")),
     ):
         for path in sorted(paths):
             if path.is_file():
-                collect_transcript(path, source, since, now, flags, replies)
+                yield source, path
+
+
+def assistant_replies(since: datetime, now: datetime) -> Iterator[Message]:
+    start = since.astimezone(UTC)
+    end = now.astimezone(UTC)
+    for source, path in transcript_paths():
+        for message in eligible_messages(path, source):
+            if (
+                message.role == "assistant"
+                and start <= message.when.astimezone(UTC) <= end
+            ):
+                yield message
+
+
+def scan_transcripts(since: datetime, now: datetime) -> dict[str, Any]:
+    flags: list[tuple[datetime, dict[str, str]]] = []
+    replies: list[tuple[datetime, str]] = []
+    for source, path in transcript_paths():
+        collect_transcript(path, source, since, now, flags, replies)
     words, usages = banned_labels()
     return {
         "period": {"since": since.isoformat(), "until": now.isoformat()},

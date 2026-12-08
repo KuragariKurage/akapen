@@ -91,12 +91,12 @@ def update_stats(
 
 Build transcripts with `support.write_transcript`, `support.claude` and `support.codex`, and point `AKAPEN_CLAUDE_PROJECTS`, `AKAPEN_CODEX_SESSIONS`, `AKAPEN_RULES` and `AKAPEN_STATE_DIR` into `tmp_path`. Call the functions directly with an aware `now`.
 
-- [ ] Write the tests in the table above, each with its own small rules file.
-- [ ] Run `uv run pytest tests/test_stats.py`. Expect an import error.
-- [ ] Add `assistant_replies` to `transcripts.py` without changing what the scan collects.
-- [ ] Implement the five functions in `stats.py` as described above.
-- [ ] Run `uv run pytest tests/test_stats.py tests/test_scan.py` and require it to pass.
-- [ ] Commit: `feat: count rule matches per week and store them`.
+- [x] Write the tests in the table above, each with its own small rules file.
+- [x] Run `uv run pytest tests/test_stats.py`. Expect an import error.
+- [x] Add `assistant_replies` to `transcripts.py` without changing what the scan collects.
+- [x] Implement the five functions in `stats.py` as described above.
+- [x] Run `uv run pytest tests/test_stats.py tests/test_scan.py` and require it to pass.
+- [x] Commit: `feat: count rule matches per week and store them`.
 
 ## Task 2 — The `stats` command and the weekly run
 
