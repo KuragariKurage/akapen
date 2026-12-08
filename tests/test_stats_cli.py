@@ -33,11 +33,14 @@ def env(tmp_path: Path) -> dict[str, str]:
     return env
 
 
-def write_word_rules(env: dict[str, str], *labels: str) -> None:
+def write_word_rules(
+    env: dict[str, str], *labels: str, warnings: tuple[str, ...] = ()
+) -> None:
     rules = "\n".join(
-        f'[[word]]\nlabel = "{label}"\npattern = "{label}"\n'
+        f'[[word]]\nlabel = "{label}"\npattern = "{label}"\nlevel = "{level}"\n'
         f'suggestion = "名称"\nhits = ["{label}"]\n'
-        for label in labels
+        for level, names in (("error", labels), ("warn", warnings))
+        for label in names
     )
     Path(env["AKAPEN_RULES"]).write_text(rules, encoding="utf-8")
 
@@ -84,6 +87,10 @@ def test_stats_json_lists_weeks_oldest_first_and_marks_the_current_week_partial(
             {"week": "2026-11-16", "partial": False, "messages": 1, "characters": 8},
             {"week": "2026-11-23", "partial": True, "messages": 1, "characters": 5},
         ],
+        "totals": [
+            {"level": "error", "rates": [1250.0, 0.0]},
+            {"level": "warn", "rates": [0.0, 0.0]},
+        ],
         "rules": [
             {
                 "label": "旧称",
@@ -94,6 +101,130 @@ def test_stats_json_lists_weeks_oldest_first_and_marks_the_current_week_partial(
             }
         ],
     }
+
+
+def test_totals_give_the_weekly_rate_of_each_level_in_a_fixed_order(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    write_word_rules(env, "旧称", "手順", warnings=("案内",))
+    write_json(
+        stats_path(env),
+        {
+            "weeks": {
+                "2026-11-16": bucket(
+                    {"旧称": 1, "手順": 1, "案内": 3, "廃止": 100}, characters=250_000
+                ),
+                "2026-11-23": bucket(
+                    {"旧称": 2, "手順": 3, "案内": 4}, characters=2000
+                ),
+            }
+        },
+    )
+
+    # Act
+    result = stats(env, "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["totals"] == [
+        {"level": "error", "rates": [0.1, 25.0]},
+        {"level": "warn", "rates": [0.1, 20.0]},
+    ]
+
+
+def test_a_null_count_adds_nothing_to_a_total(env: dict[str, str]) -> None:
+    # Arrange
+    write_word_rules(env, "旧称", "手順", warnings=("案内",))
+    write_json(
+        stats_path(env),
+        {"weeks": {"2026-11-16": bucket({"旧称": 2, "案内": 1})}},
+    )
+
+    # Act
+    result = stats(env, "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    rows = {row["label"]: row for row in report["rules"]}
+    assert rows["手順"]["counts"] == [None]
+    assert report["totals"] == [
+        {"level": "error", "rates": [20.0]},
+        {"level": "warn", "rates": [10.0]},
+    ]
+
+
+def test_a_week_with_zero_characters_gives_null_totals(env: dict[str, str]) -> None:
+    # Arrange
+    write_word_rules(env, "旧称", warnings=("案内",))
+    write_json(
+        stats_path(env),
+        {"weeks": {"2026-11-16": bucket({"旧称": 1, "案内": 2}, characters=0)}},
+    )
+
+    # Act
+    result = stats(env, "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["totals"] == [
+        {"level": "error", "rates": [None]},
+        {"level": "warn", "rates": [None]},
+    ]
+
+
+def test_totals_are_empty_without_weeks(env: dict[str, str]) -> None:
+    # Arrange
+    write_json(stats_path(env), {"weeks": {"2026-09-28": bucket({"旧称": 1})}})
+
+    # Act
+    result = stats(env, "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"weeks": [], "totals": [], "rules": []}
+
+
+def test_stats_json_carries_the_totals(env: dict[str, str]) -> None:
+    # Arrange
+    write_transcript(reply_path(env), claude("assistant", blocks("旧称です。")))
+
+    # Act
+    result = stats(env, "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert list(report) == ["weeks", "totals", "rules"]
+    assert report["totals"] == [
+        {"level": "error", "rates": [2000.0]},
+        {"level": "warn", "rates": [0.0]},
+    ]
+
+
+def test_text_output_does_not_show_the_totals(env: dict[str, str]) -> None:
+    # Arrange
+    write_word_rules(env, "旧称", warnings=("案内",))
+    write_json(
+        stats_path(env),
+        {"weeks": {"2026-11-23": bucket({"旧称": 1, "案内": 2})}},
+    )
+
+    # Act
+    result = stats(env)
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        "週      11-23*\n"
+        "返答         3\n"
+        "文字数    1000\n"
+        "1 万字あたりの検出件数\n"
+        "warn      20.0  案内\n"
+        "error     10.0  旧称\n"
+        "* は集計中の週\n"
+    )
 
 
 def test_a_week_without_an_entry_for_a_rule_gives_null_count_and_rate(

@@ -18,6 +18,9 @@
   --keep: #2f6b5e;
   --keep-soft: #d9ebe5;
   --chip: #e4e9e7;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --trend-line: #87958f;
   --font-word: "Hiragino Mincho ProN", "Yu Mincho", serif;
   --font-ui: "Hiragino Sans", "Yu Gothic", system-ui, sans-serif;
 }
@@ -25,12 +28,14 @@
   :root:not([data-theme="light"]) {
     --bg: #141917; --paper: #1c2321; --ink: #e8eeeb; --muted: #9aa8a3; --line: #2f3a37;
     --pen: #ff7a6e; --pen-soft: #3a2221; --keep: #7cc7b4; --keep-soft: #1f3530; --chip: #26302d;
+    --series-1: #338ced; --series-2: #e76624; --trend-line: #73847d;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --bg: #141917; --paper: #1c2321; --ink: #e8eeeb; --muted: #9aa8a3; --line: #2f3a37;
   --pen: #ff7a6e; --pen-soft: #3a2221; --keep: #7cc7b4; --keep-soft: #1f3530; --chip: #26302d;
+  --series-1: #338ced; --series-2: #e76624; --trend-line: #73847d;
   color-scheme: dark;
 }
 body {
@@ -56,13 +61,29 @@ button:disabled { cursor: default; opacity: .55; }
 .tabs button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .note { color: var(--muted); font-size: .9rem; margin: 0; }
 .list { display: grid; gap: 12px; }
-.stats-scroll { overflow-x: auto; }
+.stats-scroll { min-width: 0; overflow-x: auto; }
 .stats-scroll:focus-visible { outline: 2px solid var(--keep); outline-offset: 2px; }
+.stats-overview { min-width: 0; margin: 0; display: grid; gap: 8px; }
+.stats-overview figcaption { font-weight: 700; }
+.stats-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); font-size: .85rem; }
+.stats-legend-mark { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.stats-plot { display: block; width: 100%; min-width: 34rem; height: auto; }
+.stats-plot text { fill: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.stats-plot .stats-end { fill: var(--ink); font-weight: 700; }
+.stats-tooltip {
+  position: fixed; z-index: 1; pointer-events: none; background: var(--ink); color: var(--paper);
+  padding: 6px 10px; border-radius: 6px; white-space: pre; font-size: .8rem;
+}
+.stats-panel .note { overflow-wrap: anywhere; }
 .stats-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 .stats-table caption { color: var(--ink); text-align: left; font-weight: 700; padding-bottom: 8px; }
 .stats-table th, .stats-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .stats-table th[scope="row"] { text-align: left; font-weight: 500; min-width: 10rem; overflow-wrap: anywhere; }
 .stats-table th[scope="col"], .stats-table td { text-align: right; white-space: nowrap; }
+.stats-table th:first-child { text-align: left; }
+.stats-table .stats-trend-cell { text-align: center; }
+.stats-table .stats-latest { font-weight: 700; }
+.stats-sparkline { display: block; margin-inline: auto; }
 .card {
   background: var(--paper); border: 1px solid var(--line); border-radius: 10px;
   padding: 16px 18px; display: grid; gap: 10px; min-width: 0;
@@ -264,37 +285,234 @@ button:disabled { cursor: default; opacity: .55; }
     return c;
   }
 
-  function statsTable(weeks, rules) {
+  function svgNode(tag, attributes, text) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function statsScroll(captionId) {
     const scroller = el("div", "stats-scroll");
     scroller.tabIndex = 0;
     scroller.setAttribute("role", "region");
-    scroller.setAttribute("aria-labelledby", "stats-caption");
+    scroller.setAttribute("aria-labelledby", captionId);
+    return scroller;
+  }
+
+  function weekLabel({ week, partial }) {
+    return week.slice(5).replace("-", "/") + (partial ? "*" : "");
+  }
+
+  function rateText(rate) {
+    return rate === null ? "-" : rate.toFixed(1);
+  }
+
+  function plotTickStep(series) {
+    const peak = Math.max(0.4, ...series.flatMap(({ rates }) => rates));
+    const target = peak / 4;
+    const magnitude = 10 ** Math.floor(Math.log10(target));
+    const steps = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+    return steps.find(step => step >= target / magnitude) * magnitude;
+  }
+
+  function drawPlotAxes(root, weeks, plot, x, y, step) {
+    for (let tick = 0; tick <= 4; tick++) {
+      const rate = step * tick;
+      const py = y(rate);
+      root.append(svgNode("line", {
+        x1: plot.left, x2: plot.right, y1: py, y2: py,
+        stroke: tick === 0 ? "var(--muted)" : "var(--line)",
+      }));
+      root.append(svgNode("text", {
+        x: plot.left - 8, y: py + 4, "text-anchor": "end",
+      }, Number(rate.toFixed(1)).toString()));
+    }
+    root.append(svgNode("line", {
+      x1: plot.left, x2: plot.left, y1: plot.top, y2: plot.bottom, stroke: "var(--muted)",
+    }));
+    for (const [index, week] of weeks.entries()) {
+      root.append(svgNode("text", {
+        x: x(index), y: plot.bottom + 22, "text-anchor": "middle",
+      }, weekLabel(week)));
+    }
+  }
+
+  function drawTotalSeries(root, weeks, series, x, y) {
+    const lines = svgNode("g", {});
+    const markers = svgNode("g", {});
+    for (const { rates, colour } of series) {
+      for (const [index, rate] of rates.entries()) {
+        if (rate === null) continue;
+        const partial = weeks[index].partial;
+        const previous = rates[index - 1];
+        if (index > 0 && previous !== null) {
+          lines.append(svgNode("line", {
+            x1: x(index - 1), y1: y(previous), x2: x(index), y2: y(rate),
+            stroke: colour, "stroke-width": 2, "vector-effect": "non-scaling-stroke",
+            "stroke-dasharray": partial ? "4 4" : "none",
+          }));
+        }
+        markers.append(svgNode("circle", {
+          cx: x(index), cy: y(rate), r: 4,
+          fill: partial ? "var(--paper)" : colour,
+          stroke: partial ? colour : "var(--paper)", "stroke-width": 2,
+        }));
+      }
+    }
+    root.append(lines, markers);
+  }
+
+  function drawEndLabels(root, series, last, plot, x, y) {
+    const ends = series.map(({ short, rates }) => ({
+      text: short + " " + rateText(rates[last]), y: y(rates[last] ?? 0),
+    })).sort((a, b) => a.y - b.y);
+    const gap = 17;
+    if (ends[1].y - ends[0].y < gap) {
+      const centre = (ends[0].y + ends[1].y) / 2;
+      ends[0].y = Math.max(plot.top, Math.min(plot.bottom - gap, centre - gap / 2));
+      ends[1].y = ends[0].y + gap;
+    }
+    for (const end of ends) {
+      root.append(svgNode("text", { x: x(last) + 11, y: end.y + 4, class: "stats-end" }, end.text));
+    }
+  }
+
+  function totalWeekText(week, series, index) {
+    return [weekLabel(week), ...series.map(s => s.name + " " + rateText(s.rates[index]))].join("\n");
+  }
+
+  function addPlotHover(root, tooltip, weeks, series, plot, x) {
+    const guide = svgNode("line", {
+      y1: plot.top, y2: plot.bottom, stroke: "var(--muted)", visibility: "hidden",
+    });
+    const hit = svgNode("rect", {
+      x: plot.left - 6, y: plot.top - 6, width: plot.right - plot.left + 12,
+      height: plot.bottom - plot.top + 12, fill: "transparent",
+    });
+    hit.addEventListener("pointermove", event => {
+      const box = root.getBoundingClientRect();
+      const relativeX = (event.clientX - box.left) * plot.width / box.width;
+      const fraction = (relativeX - plot.left) / (plot.right - plot.left);
+      const index = Math.round(Math.max(0, Math.min(1, fraction)) * (weeks.length - 1));
+      guide.setAttribute("x1", x(index));
+      guide.setAttribute("x2", x(index));
+      guide.setAttribute("visibility", "visible");
+      tooltip.textContent = totalWeekText(weeks[index], series, index);
+      tooltip.hidden = false;
+      const gap = 8;
+      const left = Math.min(event.clientX + gap, window.innerWidth - tooltip.offsetWidth - gap);
+      const top = Math.min(event.clientY + gap, window.innerHeight - tooltip.offsetHeight - gap);
+      tooltip.style.left = Math.max(gap, left) + "px";
+      tooltip.style.top = Math.max(gap, top) + "px";
+    });
+    hit.addEventListener("pointerleave", () => {
+      guide.setAttribute("visibility", "hidden");
+      tooltip.hidden = true;
+    });
+    root.append(guide, hit);
+  }
+
+  function totalsChart(weeks, totals) {
+    const series = totals.map(({ level, rates }) => level === "error"
+      ? { rates, name: "必須ルールの合計", short: "必須", colour: "var(--series-1)" }
+      : { rates, name: "推奨ルールの合計", short: "推奨", colour: "var(--series-2)" });
+    const figure = el("figure", "stats-overview");
+    const caption = el("figcaption", null, "全体の推移（1 万字あたりの件数）");
+    caption.id = "stats-overview-caption";
+    const legend = el("div", "stats-legend");
+    for (const { name, colour } of series) {
+      const mark = el("span", "stats-legend-mark");
+      mark.style.backgroundColor = colour;
+      const item = el("span");
+      item.append(mark, el("span", null, name));
+      legend.append(item);
+    }
+    const plot = { width: 680, height: 240, left: 52, right: 558, top: 16, bottom: 210 };
+    const last = weeks.length - 1;
+    const step = plotTickStep(series);
+    const x = index => plot.left + (plot.right - plot.left) * (last ? index / last : 0.5);
+    const y = rate => plot.bottom - (plot.bottom - plot.top) * rate / (4 * step);
+    const root = svgNode("svg", {
+      viewBox: "0 0 " + plot.width + " " + plot.height, class: "stats-plot", role: "img",
+      "aria-labelledby": caption.id, "aria-describedby": "stats-overview-values",
+    });
+    root.append(svgNode("desc", { id: "stats-overview-values" },
+      weeks.map((week, index) => totalWeekText(week, series, index)).join("\n")));
+    drawPlotAxes(root, weeks, plot, x, y, step);
+    drawTotalSeries(root, weeks, series, x, y);
+    drawEndLabels(root, series, last, plot, x, y);
+    const tooltip = el("div", "stats-tooltip");
+    tooltip.hidden = true;
+    tooltip.setAttribute("aria-hidden", "true");
+    addPlotHover(root, tooltip, weeks, series, plot, x);
+    const scroller = statsScroll(caption.id);
+    scroller.append(root);
+    figure.append(caption, legend, scroller, tooltip);
+    return figure;
+  }
+
+  function sparkline(weeks, rates, latestComplete) {
+    const width = 132, height = 30, padding = 5;
+    const known = rates.map(rate => rate ?? 0);
+    const peak = Math.max(0.1, ...known);
+    const x = index => known.length === 1 ? width / 2
+      : padding + (width - 2 * padding) * index / (known.length - 1);
+    const y = rate => height - padding - (height - 2 * padding) * rate / peak;
+    const text = weeks.map((week, index) => weekLabel(week) + " " + rateText(rates[index])).join("\n");
+    const root = svgNode("svg", {
+      viewBox: "0 0 " + width + " " + height, width, height, role: "img",
+      "aria-label": text, class: "stats-sparkline",
+    });
+    root.append(svgNode("title", {}, text));
+    root.append(svgNode("rect", { width, height, fill: "transparent" }));
+    root.append(svgNode("polyline", {
+      points: known.map((rate, index) => x(index) + "," + y(rate)).join(" "),
+      fill: "none", stroke: "var(--trend-line)", "stroke-width": 2, "stroke-linejoin": "round",
+    }));
+    if (latestComplete >= 0 || known.length === 1) {
+      const index = Math.max(0, latestComplete);
+      root.append(svgNode("circle", {
+        cx: x(index), cy: y(known[index]), r: 4, stroke: "var(--paper)", "stroke-width": 2,
+        fill: latestComplete >= 0 ? "var(--series-1)" : "var(--trend-line)",
+      }));
+    }
+    return root;
+  }
+
+  function statsTable(weeks, rules) {
     const table = el("table", "stats-table");
     const caption = el("caption", null, "検出の推移（1 万字あたりの件数）");
     caption.id = "stats-caption";
     const head = el("thead");
     const headings = el("tr");
-    const spacer = el("td");
-    spacer.colSpan = 2;
-    headings.append(spacer);
-    for (const { week, partial } of weeks) {
-      const date = el("th", null, week.slice(5).replace("-", "/") + (partial ? "*" : ""));
-      date.scope = "col";
-      headings.append(date);
+    for (const text of ["ルール", "", "推移", "最大", "直近の完了週"]) {
+      const heading = el(text ? "th" : "td", text === "推移" ? "stats-trend-cell" : null, text);
+      if (text) heading.scope = "col";
+      headings.append(heading);
     }
     head.append(headings);
     const body = el("tbody");
+    const latestComplete = weeks.findLastIndex(week => !week.partial);
+    const latest = latestComplete < 0 ? weeks.length - 1 : latestComplete;
     for (const rule of rules) {
       const row = el("tr");
       const label = el("th", null, rule.label);
       label.scope = "row";
-      row.append(label, el("td", null, rule.level === "error" ? "必須" : "推奨"));
-      for (const rate of rule.rates) {
-        row.append(el("td", null, rate === null ? "-" : rate.toFixed(1)));
-      }
+      const line = el("td", "stats-trend-cell");
+      line.append(sparkline(weeks, rule.rates, latestComplete));
+      const rates = rule.rates.filter(rate => rate !== null);
+      row.append(
+        label,
+        el("td", null, rule.level === "error" ? "必須" : "推奨"),
+        line,
+        el("td", null, rateText(rates.length ? Math.max(...rates) : null)),
+        el("td", "stats-latest", rateText(rule.rates[latest])),
+      );
       body.append(row);
     }
     table.append(caption, head, body);
+    const scroller = statsScroll(caption.id);
     scroller.append(table);
     return scroller;
   }
@@ -302,15 +520,15 @@ button:disabled { cursor: default; opacity: .55; }
   function renderStats() {
     listEl.replaceChildren();
     if (!statsReport) return;
-    const { weeks, rules } = statsReport;
+    const { weeks, totals, rules } = statsReport;
     if (!weeks.length) {
       listEl.append(el("div", "empty", "まだ集計がありません。akapen stats を実行してください。"));
       return;
     }
     const matched = rules.filter(rule => rule.counts.some(Boolean));
     const unmatched = rules.filter(rule => !rule.counts.some(Boolean)).map(rule => rule.label);
-    const panel = el("section", "card");
-    panel.append(statsTable(weeks, matched));
+    const panel = el("section", "card stats-panel");
+    panel.append(totalsChart(weeks, totals), statsTable(weeks, matched));
     if (unmatched.length) {
       panel.append(el("p", "note", "検出のないルール " + unmatched.length + " 件: " + unmatched.join("、")));
     }
@@ -326,7 +544,7 @@ button:disabled { cursor: default; opacity: .55; }
       if (!response.ok) throw new Error(String(response.status));
       statsReport = await response.json();
     } catch {
-      statsReport = { weeks: [], rules: [] };
+      statsReport = { weeks: [], totals: [], rules: [] };
     }
     if (view === "stats") renderStats();
   }

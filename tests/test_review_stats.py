@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -81,6 +82,23 @@ def test_the_stats_route_serves_the_report_built_from_the_stored_file(
     assert path.read_bytes() == original
 
 
+def test_the_stats_route_carries_the_totals(env: dict[str, str]) -> None:
+    # Arrange
+    now = datetime.now().astimezone()
+    write_stored_week(env, now, "旧称")
+
+    # Act
+    with review(env) as (_, url):
+        status, _, body = request(url, "stats")
+
+    # Assert
+    assert status == 200
+    assert json.loads(body)["totals"] == [
+        {"level": "error", "rates": [25.0]},
+        {"level": "warn", "rates": [0.0]},
+    ]
+
+
 def test_the_stats_route_does_not_read_transcripts(env: dict[str, str]) -> None:
     # Arrange
     transcript = Path(env[CLAUDE]) / "project/chat.jsonl"
@@ -94,7 +112,7 @@ def test_the_stats_route_does_not_read_transcripts(env: dict[str, str]) -> None:
 
     # Assert
     assert status == 200
-    assert json.loads(body) == {"weeks": [], "rules": []}
+    assert json.loads(body) == {"weeks": [], "totals": [], "rules": []}
     assert not path.exists()
 
 
@@ -111,7 +129,7 @@ def test_the_stats_route_serves_empty_lists_without_a_stored_file(
 
     # Assert
     assert status == 200
-    assert json.loads(body) == {"weeks": [], "rules": []}
+    assert json.loads(body) == {"weeks": [], "totals": [], "rules": []}
     assert not path.exists()
 
 
@@ -126,6 +144,35 @@ def test_the_page_has_the_trend_view_and_requests_stats(env: dict[str, str]) -> 
     page = body.decode("utf-8")
     assert 'data-view="stats" aria-pressed="false">検出の推移</button>' in page
     assert 'fetch("stats")' in page
+
+
+def test_the_page_defines_the_chart_colours_series_names_and_trend_column(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    with review(env) as (_, url):
+        # Act
+        status, _, body = request(url)
+
+    # Assert
+    assert status == 200
+    page = body.decode("utf-8")
+    assert set(re.findall(r"--series-1:\s*(#[0-9a-f]+)", page)) == {
+        "#257de0",
+        "#338ced",
+    }
+    assert set(re.findall(r"--series-2:\s*(#[0-9a-f]+)", page)) == {
+        "#f47230",
+        "#e76624",
+    }
+    assert "全体の推移（1 万字あたりの件数）" in page
+    assert "必須ルールの合計" in page
+    assert "推奨ルールの合計" in page
+    assert all(
+        f'"{heading}"' in page for heading in ("ルール", "推移", "最大", "直近の完了週")
+    )
+    assert "createElementNS" in page
+    assert "innerHTML" not in page
 
 
 def test_a_label_with_markup_characters_is_served_verbatim_and_set_as_text(

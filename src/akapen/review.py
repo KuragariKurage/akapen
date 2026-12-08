@@ -132,7 +132,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 load_rules(),
             )
         except (OSError, OverflowError, ValueError):
-            return {"weeks": [], "rules": []}
+            return {"weeks": [], "totals": [], "rules": []}
 
     def do_GET(self) -> None:
         if self.path == self.server.route:

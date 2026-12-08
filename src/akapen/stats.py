@@ -138,21 +138,46 @@ def update_stats(
         return update_stats_locked(reports, now, weeks, rule_set)
 
 
+def rate_for(count: int | None, characters: int) -> float | None:
+    if count is None or not characters:
+        return None
+    return round(count * RATE_SCALE / characters, 1)
+
+
 def rule_row(rule: Rule, buckets: list[dict[str, Any]]) -> dict[str, Any]:
     counts = [bucket["counts"].get(rule.label) for bucket in buckets]
-    rates = [
-        round(count * RATE_SCALE / bucket["characters"], 1)
-        if count is not None and bucket["characters"]
-        else None
-        for count, bucket in zip(counts, buckets, strict=True)
-    ]
     return {
         "label": rule.label,
         "kind": rule.kind,
         "level": rule.level,
         "counts": counts,
-        "rates": rates,
+        "rates": [
+            rate_for(count, bucket["characters"])
+            for count, bucket in zip(counts, buckets, strict=True)
+        ],
     }
+
+
+def level_totals(
+    rows: list[dict[str, Any]], buckets: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "level": level,
+            "rates": [
+                rate_for(
+                    sum(
+                        row["counts"][index] or 0
+                        for row in rows
+                        if row["level"] == level
+                    ),
+                    bucket["characters"],
+                )
+                for index, bucket in enumerate(buckets)
+            ],
+        }
+        for level in ("error", "warn")
+    ]
 
 
 def build_report(
@@ -166,7 +191,7 @@ def build_report(
         if start <= week <= current
     ]
     if not listed:
-        return {"weeks": [], "rules": []}
+        return {"weeks": [], "totals": [], "rules": []}
     columns = [
         {
             "week": week,
@@ -187,7 +212,7 @@ def build_report(
         ),
         reverse=True,
     )
-    return {"weeks": columns, "rules": rows}
+    return {"weeks": columns, "totals": level_totals(rows, buckets), "rules": rows}
 
 
 def text_columns(values: Iterable[object]) -> str:
