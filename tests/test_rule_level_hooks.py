@@ -308,7 +308,7 @@ def test_patch_adding_an_entire_uneven_list_in_one_run_reports_it(
 
 
 @pytest.fixture
-def sentence_hook_env(tmp_path: Path) -> dict[str, str]:
+def sentence_rules(tmp_path: Path) -> Path:
     rules = tmp_path / "rules.toml"
     rules.write_text(
         '[[usage]]\nlabel = "Long sentence"\ncheck = "sentence-length"\n'
@@ -319,7 +319,12 @@ def sentence_hook_env(tmp_path: Path) -> dict[str, str]:
         f'hits = ["{"確" * 70}。"]\n',
         encoding="utf-8",
     )
-    return {**isolated_env(tmp_path), "AKAPEN_RULES": str(rules)}
+    return rules
+
+
+@pytest.fixture
+def sentence_hook_env(tmp_path: Path, sentence_rules: Path) -> dict[str, str]:
+    return {**isolated_env(tmp_path), "AKAPEN_RULES": str(sentence_rules)}
 
 
 def sentence_hook(env: dict[str, str], mode: str, payload: dict[str, object]) -> str:
@@ -400,6 +405,115 @@ def test_publication_with_a_literal_body_measures_only_the_body(
     decision = json.loads(blocked)["hookSpecificOutput"]
     assert decision["permissionDecision"] == "deny"
     assert "「100 字」 L1:" in decision["permissionDecisionReason"]
+
+
+def test_publication_with_a_body_file_is_not_measured(
+    sentence_rules: Path,
+) -> None:
+    # Arrange
+    title = "日程の確認" * 21
+    command = {"command": f"gh pr edit --title '{title}' --body-file notes.md"}
+
+    # Act
+    output = run_tool_hook("pre-tool", "Bash", command, sentence_rules)
+
+    # Assert
+    assert output == ""
+
+
+def test_publication_with_a_here_document_measures_its_text(
+    sentence_rules: Path,
+) -> None:
+    # Arrange
+    body = "認" * 100 + "。"
+    command = {"command": f"gh pr create --body \"$(cat <<'EOF'\n{body}\nEOF\n)\""}
+
+    # Act
+    output = run_tool_hook("pre-tool", "Bash", command, sentence_rules)
+
+    # Assert
+    decision = json.loads(output)["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert "「100 字」 L1:" in decision["permissionDecisionReason"]
+
+
+def test_the_command_line_of_a_here_document_publication_is_not_measured(
+    sentence_rules: Path,
+) -> None:
+    # Arrange
+    title = "日程の確認" * 21
+    command = {
+        "command": f"gh pr create --title '{title}' "
+        "--body \"$(cat <<'EOF'\n日程を決める。\nEOF\n)\""
+    }
+
+    # Act
+    output = run_tool_hook("pre-tool", "Bash", command, sentence_rules)
+
+    # Assert
+    assert output == ""
+
+
+@pytest.mark.parametrize(
+    ("opener", "closer"),
+    [
+        ("<<'EOF'", "EOF"),
+        ('<<"EOF"', "EOF"),
+        ("<< EOF", "EOF"),
+        ("<<-'EOF'", "\tEOF"),
+        ("--title 'Use <<MARKER' <<< ignored <<'EOF'", "EOF"),
+        ('--title "$(printf %s title)" <<"EOF"', "EOF"),
+        ('<<"\\$EOF"', "$EOF"),
+        ("<<\r", "\r"),
+    ],
+)
+def test_list_checks_read_the_here_document_of_a_publication(
+    structure_rules: Path, opener: str, closer: str
+) -> None:
+    # Arrange
+    item = "予定を決める。全員に知らせる。返事を待つ。"
+    command = {
+        "command": f"gh pr create --body-file - {opener}\nNotes\n- {item}\n{closer}"
+    }
+
+    # Act
+    output = run_tool_hook("pre-tool", "Bash", command, structure_rules)
+
+    # Assert
+    decision = json.loads(output)["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert f"「3 文」 L2: {item}" in decision["permissionDecisionReason"]
+
+
+def test_a_banned_word_in_the_title_is_denied_without_a_body(
+    structure_rules: Path,
+) -> None:
+    # Arrange
+    command = {
+        "command": "gh pr edit --title 'The required field' --body-file notes.md"
+    }
+
+    # Act
+    output = run_tool_hook("pre-tool", "Bash", command, structure_rules)
+
+    # Assert
+    decision = json.loads(output)["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert "「required」 L1:" in decision["permissionDecisionReason"]
+
+
+def test_a_here_document_before_the_publication_text_is_not_a_body(
+    sentence_rules: Path,
+) -> None:
+    # Arrange
+    long_line = "認" * 100 + "。"
+    command = {"command": f"cat <<'EOF'\ngh pr edit\n{long_line}\n{long_line}\nEOF"}
+
+    # Act
+    output = run_tool_hook("pre-tool", "Bash", command, sentence_rules)
+
+    # Assert
+    assert output == ""
 
 
 def test_stop_with_a_100_character_sentence_reminds_once_on_the_next_prompt(
