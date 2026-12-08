@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,17 @@ def new_run_directory(reports: Path, now: datetime) -> Path:
         return directory
 
 
+def update_run_stats(reports: Path, now: datetime, *, use_local_zone: bool) -> None:
+    from akapen.rules import load_rules
+    from akapen.stats import DEFAULT_WEEKS, local_time, update_stats_locked
+
+    try:
+        stats_now = local_time(now) if use_local_zone else now
+        update_stats_locked(reports, stats_now, DEFAULT_WEEKS, load_rules())
+    except (OSError, ValueError) as error:
+        print(f"run: stats: {error}", file=sys.stderr)
+
+
 def scan_or_run(args: argparse.Namespace, reports: Path) -> int:
     now = args.now or datetime.now().astimezone()
     state_path = reports / "state.json"
@@ -49,7 +61,6 @@ def scan_or_run(args: argparse.Namespace, reports: Path) -> int:
         write_json(input_path, data)
         print(input_path)
         return 0
-
     kept = list(kept_candidates(reports))
     data = {
         **data,
@@ -59,6 +70,7 @@ def scan_or_run(args: argparse.Namespace, reports: Path) -> int:
         ),
     }
     write_json(input_path, data)
+    update_run_stats(reports, now, use_local_zone=args.now is None)
     last_error_path = reports / "last_error.json"
     candidates, error = run_judge(input_path, data, reports)
     if candidates is None:

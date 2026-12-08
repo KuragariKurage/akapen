@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from datetime import UTC, datetime
 from math import isfinite
 from pathlib import Path
 
@@ -18,6 +19,16 @@ def positive_seconds(value: str) -> float:
     if not isfinite(seconds) or seconds <= 0:
         raise argparse.ArgumentTypeError("Expected a finite positive number of seconds")
     return seconds
+
+
+def positive_integer(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("Expected a positive integer") from error
+    if number < 1:
+        raise argparse.ArgumentTypeError("Expected a positive integer")
+    return number
 
 
 def add_hook_parser(commands: argparse._SubParsersAction) -> None:
@@ -63,6 +74,10 @@ def add_weekly_parsers(commands: argparse._SubParsersAction) -> None:
         options = commands.add_parser(command)
         options.add_argument("--since", type=parse_time)
         options.add_argument("--now", type=parse_time, help=argparse.SUPPRESS)
+    stats = commands.add_parser("stats", help="report weekly rule matches")
+    stats.add_argument("--weeks", type=positive_integer, metavar="N")
+    stats.add_argument("--json", action="store_true")
+    stats.add_argument("--now", type=parse_time, help=argparse.SUPPRESS)
     commands.add_parser("notice")
     local_review = commands.add_parser(
         "review", help="choose required rules, advisory rules or skip"
@@ -154,4 +169,11 @@ def main(argv: list[str] | None = None) -> int:
         from akapen.scan import notice
 
         return notice()
+    if args.command == "stats":
+        from akapen.stats import DEFAULT_WEEKS, local_time, stats_command
+
+        now = args.now or local_time(datetime.now(UTC))
+        return stats_command(
+            reports_dir(), rules_path(), now, args.weeks or DEFAULT_WEEKS, args.json
+        )
     return weekly_command(args)
