@@ -115,7 +115,8 @@ misses = ["技術書を出版する。"]
 `check` で計測方法を選び、検出する値の下限を正の数で `threshold` に指定します。
 `list-item-sentences` は Markdown リストの各項目の文を数えます。
 `list-length-ratio` は最長項目の文字数を最短項目の文字数で割り、比率を求めます。`min_length` には最長項目の文字数の下限を指定できます。
-`sentence-length` は日本語を含む文の文字数を数え、`threshold` 以上の文を検出します。
+`sentence-length` は、日本語が 5 分の 1 以上を占める文を計測し、`threshold` 以上の文を検出します。
+日本語の割合を計算するときは、空白とマスクされた文字を除きます。
 文は改行でも区切ります。見出し、引用、テーブルの行、コードブロックは対象外です。
 文や項目が `reason_pattern` に一致すると、修正案に `reason_suggestion` を使います。
 この 2 つの設定はセットで記載します。
