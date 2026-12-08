@@ -91,12 +91,12 @@ Tests use a rules file under `tmp_path` with one `error` word rule, one `warn` p
 | Review focus 4 | `test_lint_exits_2_for_a_directory_or_a_file_that_is_not_utf8` |
 | Review focus 5 | `test_lint_prints_the_zero_summary_for_empty_input` |
 
-- [ ] Write the tests in the table above. Assert exact output lines and exit codes.
-- [ ] Run `uv run pytest tests/test_lint.py`. Expect failures on the unknown command.
-- [ ] Implement `lint.py` and register the command in `cli.py` with a lazy import.
-- [ ] Run `uv run pytest tests/test_lint.py` again and require it to pass.
-- [ ] Add `lint` to the README command table and a short section with one example.
-- [ ] Commit: `feat: add the lint command for files and standard input`.
+- [x] Write the tests in the table above. Assert exact output lines and exit codes.
+- [x] Run `uv run pytest tests/test_lint.py`. Expect failures on the unknown command.
+- [x] Implement `lint.py` and register the command in `cli.py` with a lazy import.
+- [x] Run `uv run pytest tests/test_lint.py` again and require it to pass.
+- [x] Add `lint` to the README command table and a short section with one example.
+- [x] Commit: `feat: add the lint command for files and standard input`.
 
 ## Task 2 — Read and measure sentences
 
