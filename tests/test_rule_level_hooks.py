@@ -2,7 +2,13 @@ import json
 from pathlib import Path
 
 import pytest
-from support import run_hook
+from support import isolated_env, run_hook
+
+HEADER_LINES = (
+    "修正が必要な箇所があります。各行の → に続く説明に従って書き直してください。",
+    "語を差し替えるだけで済ませず、文として書き直してください。数値、否定、条件は変えないでください。",
+    "指す対象が文脈から決まらない語は、言い換えを選ばずに利用者へ確認してください。",
+)
 
 
 @pytest.fixture
@@ -169,7 +175,7 @@ def test_edit_reports_three_sentences_at_the_item_line_with_the_default_suggesti
     # Assert
     assert json.loads(output)["decision"] == "block"
     assert json.loads(output)["reason"].splitlines() == [
-        "修正が必要な箇所があります。各行の → に続く説明に従って書き直してください。",
+        *HEADER_LINES,
         f"- 「3 文」 L3: {item} → Use shorter items",
     ]
 
@@ -187,7 +193,7 @@ def test_edit_reports_the_reason_suggestion_when_the_item_contains_a_reason_mark
     # Assert
     assert json.loads(output)["decision"] == "block"
     assert json.loads(output)["reason"].splitlines() == [
-        "修正が必要な箇所があります。各行の → に続く説明に従って書き直してください。",
+        *HEADER_LINES,
         f"- 「3 文」 L1: {item} → Explain the reason in a paragraph",
     ]
 
@@ -299,3 +305,125 @@ def test_patch_adding_an_entire_uneven_list_in_one_run_reports_it(
     # Assert
     assert json.loads(output)["decision"] == "block"
     assert "「4.0 倍」 L2:" in json.loads(output)["reason"]
+
+
+@pytest.fixture
+def sentence_hook_env(tmp_path: Path) -> dict[str, str]:
+    rules = tmp_path / "rules.toml"
+    rules.write_text(
+        '[[usage]]\nlabel = "Long sentence"\ncheck = "sentence-length"\n'
+        'threshold = 100\nsuggestion = "Split the sentence"\n'
+        f'hits = ["{"認" * 100}。"]\n'
+        '[[usage]]\nlabel = "Advisory length"\ncheck = "sentence-length"\nlevel = "warn"\n'
+        'threshold = 60\nsuggestion = "Review the sentence"\n'
+        f'hits = ["{"確" * 70}。"]\n',
+        encoding="utf-8",
+    )
+    return {**isolated_env(tmp_path), "AKAPEN_RULES": str(rules)}
+
+
+def sentence_hook(env: dict[str, str], mode: str, payload: dict[str, object]) -> str:
+    return run_hook(
+        mode,
+        json.dumps(payload, ensure_ascii=False),
+        Path(env["AKAPEN_RULES"]),
+        Path(env["AKAPEN_SESSION_DIR"]),
+    )
+
+
+def test_a_70_character_sentence_is_silent_in_hooks_under_the_warn_rule(
+    sentence_hook_env: dict[str, str],
+) -> None:
+    # Arrange
+    text = "確" * 70 + "。"
+    edit = {"tool_name": "Write", "tool_input": {"file_path": "a.md", "content": text}}
+    publication = {
+        "tool_name": "Bash",
+        "tool_input": {"command": f"gh pr create --body '{text}'"},
+    }
+    session = {"session_id": "advisory-sentence"}
+    response = {**session, "last_assistant_message": text}
+
+    # Act
+    edited = sentence_hook(sentence_hook_env, "post-edit", edit)
+    published = sentence_hook(sentence_hook_env, "pre-tool", publication)
+    stopped = sentence_hook(sentence_hook_env, "stop", response)
+    prompted = sentence_hook(sentence_hook_env, "prompt", session)
+
+    # Assert
+    assert edited == published == stopped == ""
+    context = json.loads(prompted)["hookSpecificOutput"]["additionalContext"]
+    assert "Advisory length → Review the sentence" in context
+    assert "前回の返答" not in context
+
+
+def test_edit_adding_a_100_character_sentence_is_blocked_and_shows_the_length(
+    tmp_path: Path,
+    sentence_hook_env: dict[str, str],
+) -> None:
+    # Arrange
+    path = tmp_path / "draft.md"
+    text = "認" * 100 + "。"
+    path.write_text(text, encoding="utf-8")
+    edit = {
+        "tool_name": "Edit",
+        "tool_input": {"file_path": str(path), "old_string": "", "new_string": text},
+    }
+
+    # Act
+    output = sentence_hook(sentence_hook_env, "post-edit", edit)
+
+    # Assert
+    result = json.loads(output)
+    assert result["decision"] == "block"
+    assert f"「100 字」 L1: {'認' * 40} → Split the sentence" in result["reason"]
+
+
+def test_publication_with_a_literal_body_measures_only_the_body(
+    sentence_hook_env: dict[str, str],
+) -> None:
+    # Arrange
+    short_body = "認" * 95 + "。"
+    long_body = "認" * 100 + "。"
+    short_command = f"gh pr create --body '{short_body}'"
+    long_command = f"gh pr create --body '{long_body}'"
+    short = {"tool_name": "Bash", "tool_input": {"command": short_command}}
+    long = {"tool_name": "Bash", "tool_input": {"command": long_command}}
+
+    # Act
+    allowed = sentence_hook(sentence_hook_env, "pre-tool", short)
+    blocked = sentence_hook(sentence_hook_env, "pre-tool", long)
+
+    # Assert
+    assert len(short_command) > 100
+    assert allowed == ""
+    decision = json.loads(blocked)["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert "「100 字」 L1:" in decision["permissionDecisionReason"]
+
+
+def test_stop_with_a_100_character_sentence_reminds_once_on_the_next_prompt(
+    sentence_hook_env: dict[str, str],
+) -> None:
+    # Arrange
+    session = {"session_id": "required-sentence"}
+    response = {**session, "last_assistant_message": "認" * 100 + "。"}
+
+    # Act
+    stopped = sentence_hook(sentence_hook_env, "stop", response)
+    first, second = [
+        json.loads(sentence_hook(sentence_hook_env, "prompt", session))[
+            "hookSpecificOutput"
+        ]["additionalContext"]
+        for _ in range(2)
+    ]
+
+    # Assert
+    assert stopped == ""
+    assert first.count("前回の返答") == 1
+    assert (
+        first.removeprefix(second)
+        .strip()
+        .endswith("`Long sentence` → Split the sentence")
+    )
+    assert "前回の返答" not in second

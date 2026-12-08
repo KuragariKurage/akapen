@@ -9,6 +9,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
+from akapen.markup import JAPANESE as JAPANESE
 from akapen.paths import claude_projects, codex_sessions
 from akapen.rules import label_words, load_rules
 
@@ -36,7 +37,6 @@ CODE_FENCE = re.compile(
 )
 INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
 URL = re.compile(r"https?://[^\s<>()[\]「」『』、。！？]+", re.IGNORECASE)
-JAPANESE = re.compile(r"[々ぁ-ゖァ-ヺーｦ-ﾟ㐀-䶿一-鿿豈-﫿\U00020000-\U000323af]")
 
 
 @dataclass(frozen=True)

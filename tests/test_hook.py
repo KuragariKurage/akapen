@@ -11,7 +11,9 @@ from support import TEMPLATE_RULES, run_hook
 
 SLACK_SEND = "mcp__plugin_slack_slack__slack_send_message"
 MESSAGE_HEADER = (
-    "修正が必要な箇所があります。各行の → に続く説明に従って書き直してください。"
+    "修正が必要な箇所があります。各行の → に続く説明に従って書き直してください。\n"
+    "語を差し替えるだけで済ませず、文として書き直してください。数値、否定、条件は変えないでください。\n"
+    "指す対象が文脈から決まらない語は、言い換えを選ばずに利用者へ確認してください。\n"
 )
 PROMPT_HEADER = "日本語で書くときは次の語を使わない: "
 PREVIOUS_HITS_HEADER = (
@@ -180,9 +182,33 @@ def test_post_edit_blocks_a_markdown_write_with_the_entrys_suggestion(
 
     # Assert
     reason = block_reason(output)
-    assert reason.splitlines()[0] == MESSAGE_HEADER
-    assert reason.splitlines()[1].endswith(f" → {entry['suggestion']}")
+    assert reason.startswith(MESSAGE_HEADER)
+    assert (
+        reason.removeprefix(MESSAGE_HEADER)
+        .splitlines()[0]
+        .endswith(f" → {entry['suggestion']}")
+    )
     assert "~/.claude" not in reason
+
+
+@pytest.mark.parametrize("mode", ["post-edit", "pre-tool"])
+def test_a_blocked_edit_or_publication_starts_with_the_three_line_header(
+    tmp_path: Path, mode: str
+) -> None:
+    # Arrange
+    rules = small_rules(tmp_path)
+    draft = tmp_path / "draft.md"
+    text = "新版を出す。"
+    draft.write_text(text, encoding="utf-8")
+    edit = tool_payload("Write", file_path=str(draft), content=text)
+    publication = tool_payload("Bash", command=f"gh pr create --body '{text}'")
+
+    # Act
+    output = send_payload(mode, edit if mode == "post-edit" else publication, rules)
+
+    # Assert
+    reason = block_reason(output) if mode == "post-edit" else denial_reason(output)
+    assert reason.startswith(MESSAGE_HEADER + "- 「版」")
 
 
 def test_post_edit_scans_the_edit_replacement(tmp_path: Path) -> None:
@@ -273,7 +299,8 @@ def test_pre_tool_denies_slack_messages_with_banned_words(tmp_path: Path) -> Non
     output = send_payload("pre-tool", payload, real_rules(tmp_path))
 
     # Assert
-    assert [line.split(" L")[0] for line in denial_reason(output).splitlines()[1:]] == [
+    details = denial_reason(output).removeprefix(MESSAGE_HEADER).splitlines()
+    assert [line.split(" L")[0] for line in details] == [
         "- 「版」",
         "- 「関所」",
     ]
@@ -324,6 +351,8 @@ def test_prompt_lists_every_template_word_even_without_session_history(
         "太字ラベルの箇条書き → 本文と重複するラベルは外す。期限や担当者など、項目名と値を並べるときは残してよい",
         "「〜は〜。」を名詞で言い切る → 「出力先は既存の Slack チャンネルにする」「省略時は共通値を使う」のように述語まで書く。表のセルや箇条書きを名詞句で書くときは句点を付けない",
         "一文に埋もれた 3 つ以上の列挙 → 並べる事柄が 3 つ以上あって一文が長いときは箇条書きにする。短い語の並びは読点のままでよい",
+        "60 字以上の文 → 読み返さずに意味が取れるかを確認し、取れなければ 2 文に分ける",
+        "根拠のないぼかし → 事実なら言い切る。不確かなら、何が未確認かを書く",
     ]
     word_list = lines[0].removeprefix(PROMPT_HEADER)
     words = word_list.split("、")

@@ -158,12 +158,12 @@ Quoted lines, code blocks, code spans and HTML tags are already masked, so they 
 | Review focus 3 | `test_marks_after_an_unclosed_bracket_still_end_the_sentence` |
 | `#123` at the start of a paragraph | `test_a_hash_without_a_following_space_does_not_start_a_heading` |
 
-- [ ] Write the tests above through `read_sentences(text, mask_markup(text))`.
-- [ ] Run `uv run pytest tests/test_sentences.py`. Expect an import error.
-- [ ] Move `JAPANESE` to `markup.py` and extract `visible_length` in `lists.py`.
-- [ ] Implement `sentences.py` following the decision table.
-- [ ] Run `uv run pytest tests/test_sentences.py tests/test_lists.py tests/test_scan.py` and require it to pass.
-- [ ] Commit: `feat: read sentences and measure their visible length`.
+- [x] Write the tests above through `read_sentences(text, mask_markup(text))`.
+- [x] Run `uv run pytest tests/test_sentences.py`. Expect an import error.
+- [x] Move `JAPANESE` to `markup.py` and extract `visible_length` in `lists.py`.
+- [x] Implement `sentences.py` following the decision table.
+- [x] Run `uv run pytest tests/test_sentences.py tests/test_lists.py tests/test_scan.py` and require it to pass.
+- [x] Commit: `feat: read sentences and measure their visible length`.
 
 ## Task 3 — The `sentence-length` check
 
@@ -211,11 +211,11 @@ A sentence is reported when its length is equal to or above the threshold. When 
 
 For the literal body test, put a 95-character sentence in the body of a one-line command, so the whole command line is over 100 characters and the body alone is not. Hook tests go through `support.run_hook` with a rules file under `tmp_path`.
 
-- [ ] Write the tests in the table above.
-- [ ] Run the four test files with `uv run pytest`. Expect failures on the unknown check.
-- [ ] Add the check name in `rules.py` and the sentence reports in `matching.py`.
-- [ ] Run `uv run pytest` and require the whole suite to pass.
-- [ ] Commit: `feat: report long sentences with the sentence-length check`.
+- [x] Write the tests in the table above.
+- [x] Run the four test files with `uv run pytest`. Expect failures on the unknown check.
+- [x] Add the check name in `rules.py` and the sentence reports in `matching.py`.
+- [x] Run `uv run pytest` and require the whole suite to pass.
+- [x] Commit: `feat: report long sentences with the sentence-length check`.
 
 ## Task 4 — Ship the rules, the document text and the message header
 
@@ -240,14 +240,14 @@ The section `## 文章の組み立て` goes directly after the section `## 書�
 
 Existing tests pin the old one-line header in `tests/test_hook.py` and `tests/test_rule_level_hooks.py`. Update those expectations to the new header. Search the tests for fixtures that use the template rules and now also match a new rule, and change an expectation only where the new report is correct by the spec.
 
-- [ ] Write the five tests above and update the tests that pin the old header.
-- [ ] Run the three test files with `uv run pytest`. Expect failures.
-- [ ] Append the three rule entries with examples, and add the two document passages.
-- [ ] Regenerate the usage table of the document template with `akapen render` on the template files.
-- [ ] Change `MESSAGE_HEADER`, then describe `sentence-length` and the new rules in the README.
-- [ ] Run `uv run akapen check --rules src/akapen/data/templates/rules.toml` and require success.
-- [ ] Run `uv run ruff check . && uv run ruff format --check . && uv run ty check src/ && uv run pytest`.
-- [ ] Commit: `feat: ship sentence rules, writing principles and rewrite guidance`.
+- [x] Write the five tests above and update the tests that pin the old header.
+- [x] Run the three test files with `uv run pytest`. Expect failures.
+- [x] Append the three rule entries with examples, and add the two document passages.
+- [x] Regenerate the usage table of the document template with `akapen render` on the template files.
+- [x] Change `MESSAGE_HEADER`, then describe `sentence-length` and the new rules in the README.
+- [x] Run `uv run akapen check --rules src/akapen/data/templates/rules.toml` and require success.
+- [x] Run `uv run ruff check . && uv run ruff format --check . && uv run ty check src/ && uv run pytest`.
+- [x] Commit: `feat: ship sentence rules, writing principles and rewrite guidance`.
 
 ## Delivery
 

@@ -313,3 +313,32 @@ def test_lint_prints_the_zero_summary_for_empty_input(
     assert result.returncode == 0
     assert result.stderr == ""
     assert result.stdout == ZERO_SUMMARY
+
+
+def test_lint_reports_a_70_character_sentence_at_warn_under_both_length_rules(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    warn_example = "確" * 70
+    path = document(tmp_path, f"{warn_example}。")
+    rules = document(
+        tmp_path,
+        '[[usage]]\nlabel = "Long sentence"\ncheck = "sentence-length"\n'
+        'threshold = 100\nsuggestion = "Split the sentence"\n'
+        f'hits = ["{"認" * 100}。"]\n'
+        '[[usage]]\nlabel = "Advisory length"\ncheck = "sentence-length"\nlevel = "warn"\n'
+        'threshold = 60\nsuggestion = "Review the sentence"\n'
+        f'hits = ["{warn_example}。"]\n',
+        "rules.toml",
+    )
+
+    # Act
+    result = run_lint(rules, path)
+
+    # Assert
+    assert result.returncode == 0
+    assert result.stderr == ""
+    assert result.stdout == (
+        f"{path}:1 [warn] 「70 字」: {warn_example[:40]} → Review the sentence\n"
+        "error 0 件、warn 1 件\n"
+    )

@@ -47,5 +47,13 @@ def test_stand_in_flags_items_one_and_six_and_unevenness_but_no_steps() -> None:
     )
     (uneven,) = [hit for hit in hits if hit.label == "項目の長さが不ぞろいな箇条書き"]
     assert (uneven.line, uneven.matched) == (3, "5.1 倍")
-    assert len(hits) == 3
+    long_sentences = [hit for hit in hits if hit.label == "60 字以上の文"]
+    assert [(hit.line, hit.matched) for hit in long_sentences] == [
+        (3, "60 字"),
+        (3, "72 字"),
+        (3, "64 字"),
+        (3, "65 字"),
+        (4, "60 字"),
+    ]
+    assert len(hits) == 8
     assert all(hit.line <= 8 for hit in hits)
