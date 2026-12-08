@@ -1,9 +1,11 @@
 import re
 from pathlib import Path
 
+import pytest
 from support import REPO
 
-SKILL = REPO / "skills/akapen-review/SKILL.md"
+SKILLS = REPO / "skills"
+SKILL = SKILLS / "akapen-review/SKILL.md"
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
 
 
@@ -13,16 +15,17 @@ def frontmatter(text: str) -> dict[str, str]:
     return {key: value for key, value in pairs}
 
 
-def test_skill_frontmatter_names_akapen_review_with_a_description() -> None:
+@pytest.mark.parametrize("name", ["akapen-review", "akapen-polish"])
+def test_skill_frontmatter_names_the_skill_with_a_description(name: str) -> None:
     # Arrange
-    text = SKILL.read_text(encoding="utf-8")
+    text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
 
     # Act
     fields = frontmatter(text)
 
     # Assert
     assert text.startswith("---\n")
-    assert fields["name"] == "akapen-review"
+    assert fields["name"] == name
     assert fields["description"].strip()
 
 
