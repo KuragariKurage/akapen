@@ -29,6 +29,7 @@
 - プロンプトを送るたびに、避けたい語と書き方をエージェントに伝えます。
 - hook でルール違反を検出してエージェントに修正を求めます。Markdown などのファイル編集、GitHub の PR・Issue の作成・編集・コメント投稿（`gh`）、Linear への投稿が対象です。Claude Code では Slack と Notion への投稿もチェックします。
 - 会話ログから避けたい語や書き方を探します。ルールに追加するかはローカルのレビュー画面で選べます。
+- 日本語の返答を週ごとに集計し、ルールごとの検出件数の推移を確認できます。
 
 初期ルールで検出する文と言い換えの例です。
 
@@ -158,6 +159,8 @@ akapen review
 
 候補ごとに「修正を必須にする」「修正を勧める」「見送る」から選びます。選び終わったら「完了」を押します。
 
+「検出の推移」を選ぶと、保存済みの週ごとの集計を確認できます。
+
 ![akapen のレビュー画面。候補ごとに必須、推奨、見送りを選べる](docs/review-screen.png)
 
 *サンプルデータを使ったレビュー画面*
@@ -171,6 +174,24 @@ npx skills add KuragariKurage/akapen
 操作を終えたらエージェントに「選んだ」と伝えてください。エージェントが選んだレベルでルールを追加します。
 
 毎週自動で実行する場合は、macOS の launchd または Linux の systemd timer を設定します。[定期実行とログインの手順](skills/akapen-review/references/scheduling.md)
+
+## 検出の推移
+
+`akapen stats` は今週を含む直近 8 週の日本語の返答を集計します。ルールごとの検出件数を 1 万字あたりで表示します。週次の `akapen run` でも集計し、結果をレポートディレクトリの `stats.json` に保存します。
+
+```text
+週                 11-23  11-30  12-07*
+返答                1172   1771    787
+文字数            519246 546759 219104
+1 万字あたりの検出件数
+warn    37.9   41.5   34.7  60 字以上の文
+error   10.0    8.2    4.8  1 項目に 3 文以上ある箇条書き
+error    7.7    0.2    0.6  確かめる、確かめ
+検出なし 4 件: 白リスト、黒リスト、床、手番
+* は集計中の週
+```
+
+`--weeks 4` を指定すると、今週を含む 4 週を集計します。`--json` を指定すると、週ごとの集計とルールごとの検出結果を JSON で出力します。
 
 ## `install` が変更するファイル
 
@@ -205,6 +226,7 @@ dotfiles などで設定ファイルを管理しているときは、`akapen ins
 | `akapen render --output PATH [--rules PATH] [--check]` | ルールからルール文書の語の一覧を作り直す。`--check` は更新が必要なときに失敗する |
 | `akapen run [--since TIME]` | 会話ログを読み、Claude CLI で候補を判定して `candidates.json` を書く |
 | `akapen scan [--since TIME]` | 会話ログを集計して `input.json` に保存する |
+| `akapen stats [--weeks N] [--json]` | 日本語の返答を週ごとに集計し、ルールごとの検出件数の推移を出力する |
 | `akapen review [--path PATH] [--no-open] [--idle-timeout SECONDS]` | 候補を選ぶページを 127.0.0.1 で開く |
 | `akapen decisions [--path PATH]` | 必須または推奨を選んだ未反映の候補とレベルを JSON で出力する |
 | `akapen mark-applied [--path PATH] ID...` | 候補を反映済みにする |

@@ -190,10 +190,10 @@ Start the server with the `support.review` helper and fetch with `support.reques
 
 README: add the statistics to the feature list, a short section on `akapen stats` with the text output of the spec as the example, the command in the command table, and one sentence about the new view in the review section. Skill: add the step the spec names, after the step that applies the chosen candidates.
 
-- [ ] Update the README and the skill, in Japanese, without words the rule document bans.
-- [ ] Run `uv run akapen lint README.md skills/akapen-review/SKILL.md` and fix new `error` reports.
-- [ ] Run `uv run ruff check . && uv run ruff format --check . && uv run ty check src/ && uv run pytest`.
-- [ ] Commit: `docs: describe the stats command and the trend view`.
+- [x] Update the README and the skill, in Japanese, without words the rule document bans.
+- [x] Run `uv run akapen lint README.md skills/akapen-review/SKILL.md` and fix new `error` reports.
+- [x] Run `uv run ruff check . && uv run ruff format --check . && uv run ty check src/ && uv run pytest`.
+- [x] Commit: `docs: describe the stats command and the trend view`.
 
 ## Delivery
 
