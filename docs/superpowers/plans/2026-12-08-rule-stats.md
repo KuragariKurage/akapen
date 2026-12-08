@@ -174,12 +174,12 @@ The page gets a fourth button in `.tabs` with `data-view="stats"` and the label 
 
 Start the server with the `support.review` helper and fetch with `support.request`, as the existing review tests do. For review focus 5, assert that the JSON carries the label unchanged and that the page source contains no `innerHTML`.
 
-- [ ] Write the five tests above.
-- [ ] Run `uv run pytest tests/test_review_stats.py`. Expect failures on the unknown route.
-- [ ] Add the route to the server and pass the reports directory from the CLI.
-- [ ] Add the view to the page in the style of the existing cards and tabs.
-- [ ] Run `uv run pytest` outside any sandbox and require the whole suite to pass.
-- [ ] Commit: `feat: show the rule trend on the review page`.
+- [x] Write the five tests above.
+- [x] Run `uv run pytest tests/test_review_stats.py`. Expect failures on the unknown route.
+- [x] Add the route to the server and pass the reports directory from the CLI.
+- [x] Add the view to the page in the style of the existing cards and tabs.
+- [x] Run `uv run pytest` outside any sandbox and require the whole suite to pass.
+- [x] Commit: `feat: show the rule trend on the review page`.
 
 ## Task 4 — Documentation
 

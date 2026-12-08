@@ -56,6 +56,13 @@ button:disabled { cursor: default; opacity: .55; }
 .tabs button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .note { color: var(--muted); font-size: .9rem; margin: 0; }
 .list { display: grid; gap: 12px; }
+.stats-scroll { overflow-x: auto; }
+.stats-scroll:focus-visible { outline: 2px solid var(--keep); outline-offset: 2px; }
+.stats-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.stats-table caption { color: var(--ink); text-align: left; font-weight: 700; padding-bottom: 8px; }
+.stats-table th, .stats-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.stats-table th[scope="row"] { text-align: left; font-weight: 500; min-width: 10rem; overflow-wrap: anywhere; }
+.stats-table th[scope="col"], .stats-table td { text-align: right; white-space: nowrap; }
 .card {
   background: var(--paper); border: 1px solid var(--line); border-radius: 10px;
   padding: 16px 18px; display: grid; gap: 10px; min-width: 0;
@@ -119,6 +126,7 @@ button:disabled { cursor: default; opacity: .55; }
     <button id="tab-open" data-view="open" aria-pressed="true">未選択</button>
     <button id="tab-done" data-view="done" aria-pressed="false">選択済み</button>
     <button id="tab-all" data-view="all" aria-pressed="false">すべて</button>
+    <button id="tab-stats" data-view="stats" aria-pressed="false">検出の推移</button>
   </div>
   <p class="note" id="note" role="status" hidden></p>
   <div class="list" id="list">
@@ -139,6 +147,8 @@ button:disabled { cursor: default; opacity: .55; }
   ]);
   let view = "open";
   let docs = [];
+  let statsRequest;
+  let statsReport;
   const doneEl = document.getElementById("done");
   let loaded = false;
   let busy = false;
@@ -254,6 +264,73 @@ button:disabled { cursor: default; opacity: .55; }
     return c;
   }
 
+  function statsTable(weeks, rules) {
+    const scroller = el("div", "stats-scroll");
+    scroller.tabIndex = 0;
+    scroller.setAttribute("role", "region");
+    scroller.setAttribute("aria-labelledby", "stats-caption");
+    const table = el("table", "stats-table");
+    const caption = el("caption", null, "検出の推移（1 万字あたりの件数）");
+    caption.id = "stats-caption";
+    const head = el("thead");
+    const headings = el("tr");
+    const spacer = el("td");
+    spacer.colSpan = 2;
+    headings.append(spacer);
+    for (const { week, partial } of weeks) {
+      const date = el("th", null, week.slice(5).replace("-", "/") + (partial ? "*" : ""));
+      date.scope = "col";
+      headings.append(date);
+    }
+    head.append(headings);
+    const body = el("tbody");
+    for (const rule of rules) {
+      const row = el("tr");
+      const label = el("th", null, rule.label);
+      label.scope = "row";
+      row.append(label, el("td", null, rule.level === "error" ? "必須" : "推奨"));
+      for (const rate of rule.rates) {
+        row.append(el("td", null, rate === null ? "-" : rate.toFixed(1)));
+      }
+      body.append(row);
+    }
+    table.append(caption, head, body);
+    scroller.append(table);
+    return scroller;
+  }
+
+  function renderStats() {
+    listEl.replaceChildren();
+    if (!statsReport) return;
+    const { weeks, rules } = statsReport;
+    if (!weeks.length) {
+      listEl.append(el("div", "empty", "まだ集計がありません。akapen stats を実行してください。"));
+      return;
+    }
+    const matched = rules.filter(rule => rule.counts.some(Boolean));
+    const unmatched = rules.filter(rule => !rule.counts.some(Boolean)).map(rule => rule.label);
+    const panel = el("section", "card");
+    panel.append(statsTable(weeks, matched));
+    if (unmatched.length) {
+      panel.append(el("p", "note", "検出のないルール " + unmatched.length + " 件: " + unmatched.join("、")));
+    }
+    if (weeks.some(week => week.partial)) {
+      panel.append(el("p", "note", "* は集計中の週"));
+    }
+    listEl.append(panel);
+  }
+
+  async function loadStats() {
+    try {
+      const response = await fetch("stats");
+      if (!response.ok) throw new Error(String(response.status));
+      statsReport = await response.json();
+    } catch {
+      statsReport = { weeks: [], rules: [] };
+    }
+    if (view === "stats") renderStats();
+  }
+
   function render() {
     const counts = { open: 0, ban: 0, warn: 0, keep: 0 };
     docs.forEach(d => { const s = stateOf(d); if (s in counts) counts[s] += 1; });
@@ -261,6 +338,10 @@ button:disabled { cursor: default; opacity: .55; }
     document.getElementById("n-ban").textContent = counts.ban;
     document.getElementById("n-warn").textContent = counts.warn;
     document.getElementById("n-keep").textContent = counts.keep;
+    if (view === "stats") {
+      renderStats();
+      return;
+    }
     const shown = docs.filter(d => {
       const s = stateOf(d);
       if (view === "open") return s === "open";
@@ -288,7 +369,8 @@ button:disabled { cursor: default; opacity: .55; }
   document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => {
     view = b.dataset.view;
     document.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
-    if (loaded) render();
+    if (view === "stats") statsRequest ??= loadStats();
+    if (loaded || view === "stats") render();
   }));
 
   async function start() {

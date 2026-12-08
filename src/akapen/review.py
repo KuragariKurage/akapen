@@ -4,6 +4,7 @@ import json
 import secrets
 import subprocess
 from contextlib import suppress
+from datetime import UTC, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -34,13 +35,14 @@ SOCKET_TIMEOUT = 5
 class ReviewServer(ThreadingHTTPServer):
     daemon_threads = False
 
-    def __init__(self, path: Path, lock_dir: Path, page: bytes) -> None:
+    def __init__(self, path: Path, lock_dir: Path, page: bytes, reports: Path) -> None:
         self.connections: set[socket] = set()
         self.connections_lock = Lock()
         super().__init__((LOOPBACK, 0), ReviewHandler)
         self.path = path
         self.lock_dir = lock_dir
         self.page = page
+        self.reports = reports
         self.route = f"/{secrets.token_urlsafe(24)}/"
         self.authorities = (
             f"{LOOPBACK}:{self.server_port}",
@@ -118,6 +120,20 @@ class ReviewHandler(BaseHTTPRequestHandler):
     def respond_json(self, data: object) -> None:
         self.respond(json.dumps(data).encode("utf-8"), "application/json")
 
+    def stats_report(self) -> dict[str, Any]:
+        from akapen.rules import load_rules
+        from akapen.stats import DEFAULT_WEEKS, build_report, local_time, read_stats
+
+        try:
+            return build_report(
+                read_stats(self.server.reports),
+                local_time(datetime.now(UTC)),
+                DEFAULT_WEEKS,
+                load_rules(),
+            )
+        except (OSError, OverflowError, ValueError):
+            return {"weeks": [], "rules": []}
+
     def do_GET(self) -> None:
         if self.path == self.server.route:
             self.respond(self.server.page, "text/html; charset=utf-8")
@@ -133,6 +149,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     "candidates": [with_defaults(item) for item in entries],
                 }
             )
+        elif self.path == self.server.route + "stats":
+            self.respond_json(self.stats_report())
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -209,10 +227,12 @@ class ReviewHandler(BaseHTTPRequestHandler):
             self.send_error(status)
 
 
-def review(path: Path, lock_dir: Path, idle_timeout: float, no_open: bool) -> int:
+def review(
+    path: Path, lock_dir: Path, idle_timeout: float, no_open: bool, reports: Path
+) -> int:
     candidate_entries(read_object(path))
     page = files("akapen").joinpath("data/review_page.html").read_bytes()
-    with ReviewServer(path, lock_dir, page) as server:
+    with ReviewServer(path, lock_dir, page, reports) as server:
         url = f"http://{server.authorities[0]}{server.route}"
         print(url, flush=True)
         if not no_open:
