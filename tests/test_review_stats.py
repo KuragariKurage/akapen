@@ -81,6 +81,23 @@ def test_the_stats_route_serves_the_report_built_from_the_stored_file(
     assert path.read_bytes() == original
 
 
+def test_the_stats_route_carries_the_totals(env: dict[str, str]) -> None:
+    # Arrange
+    now = datetime.now().astimezone()
+    write_stored_week(env, now, "旧称")
+
+    # Act
+    with review(env) as (_, url):
+        status, _, body = request(url, "stats")
+
+    # Assert
+    assert status == 200
+    assert json.loads(body)["totals"] == [
+        {"level": "error", "rates": [25.0]},
+        {"level": "warn", "rates": [0.0]},
+    ]
+
+
 def test_the_stats_route_does_not_read_transcripts(env: dict[str, str]) -> None:
     # Arrange
     transcript = Path(env[CLAUDE]) / "project/chat.jsonl"
@@ -94,7 +111,7 @@ def test_the_stats_route_does_not_read_transcripts(env: dict[str, str]) -> None:
 
     # Assert
     assert status == 200
-    assert json.loads(body) == {"weeks": [], "rules": []}
+    assert json.loads(body) == {"weeks": [], "totals": [], "rules": []}
     assert not path.exists()
 
 
@@ -111,7 +128,7 @@ def test_the_stats_route_serves_empty_lists_without_a_stored_file(
 
     # Assert
     assert status == 200
-    assert json.loads(body) == {"weeks": [], "rules": []}
+    assert json.loads(body) == {"weeks": [], "totals": [], "rules": []}
     assert not path.exists()
 
 
