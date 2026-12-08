@@ -1,11 +1,13 @@
 """Check files and standard input against the configured writing rules."""
 
 import json
+import os
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from akapen.matching import detecting, find_hits
+from akapen.project_levels import rules_for_project
 from akapen.rules import RulesError, RuleSet, load_rules
 
 
@@ -67,7 +69,7 @@ def print_reports(reports: list[Report], counts: dict[str, int], as_json: bool) 
 
 def lint(paths: list[str], rules: Path, as_json: bool, fail_on: str) -> int:
     try:
-        rule_set = load_rules(rules)
+        rule_set = rules_for_project(load_rules(rules), os.curdir)
         inputs = [(path, read_input(path)) for path in paths or ["-"]]
     except (RulesError, OSError) as error:
         print(f"akapen lint: {error}", file=sys.stderr)

@@ -2,10 +2,11 @@
 
 import os
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
-from akapen.rules import RulesError
+from akapen.rules import Rule, RulesError, RuleSet
 
 PROJECT_FILE = Path(".akapen/rules.toml")
 type Level = Literal["error", "warn"]
@@ -13,10 +14,14 @@ type Level = Literal["error", "warn"]
 
 def read_levels(path: Path) -> dict[str, Level]:
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        if not path.is_file():
+            raise RulesError(f"{path}: project configuration must be a regular file")
+        text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise RulesError(f"cannot read project file {path}: {error}") from error
-    except tomllib.TOMLDecodeError as error:
+    try:
+        data = tomllib.loads(text)
+    except (ValueError, RecursionError) as error:
         raise RulesError(f"invalid TOML in {path}: {error}") from error
 
     if unknown := sorted(data.keys() - {"levels"}):
@@ -42,3 +47,21 @@ def load_project_levels(directory: str | Path) -> tuple[Path, dict[str, Level]] 
             raise RulesError(f"cannot access project file {path}: {error}") from error
         return path, read_levels(path)
     return None
+
+
+def rules_for_project(rule_set: RuleSet, directory: str | Path) -> RuleSet:
+    project = load_project_levels(directory)
+    if project is None:
+        return rule_set
+    _, levels = project
+    if not levels:
+        return rule_set
+
+    def with_level(rule: Rule) -> Rule:
+        level = levels.get(rule.label)
+        return replace(rule, level=level) if level is not None else rule
+
+    return RuleSet(
+        words=tuple(with_level(rule) for rule in rule_set.words),
+        usages=tuple(with_level(rule) for rule in rule_set.usages),
+    )

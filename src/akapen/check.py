@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from akapen.matching import detecting, find_hits
+from akapen.project_levels import load_project_levels
 from akapen.rules import Rule, RulesError, RuleSet, load_rules
 
 
@@ -46,6 +47,18 @@ def describe(failure: Failure) -> str:
     return f"- {failure.label}: misses の「{failure.sentence}」が検出されます"
 
 
+def check_project_levels(rule_set: RuleSet) -> Path | None:
+    project = load_project_levels(Path.cwd())
+    if project is None:
+        return None
+    path, levels = project
+    unknown = sorted(levels.keys() - {rule.label for rule in rule_set.all})
+    if unknown:
+        labels = ", ".join(repr(label) for label in unknown)
+        raise RulesError(f"{path}: unknown rule label(s) {labels}")
+    return path
+
+
 def check_rules(path: Path) -> int:
     try:
         rule_set = load_rules(path)
@@ -59,8 +72,15 @@ def check_rules(path: Path) -> int:
         print(f"akapen check: {path} の例文 {len(failures)} 件が期待と違います")
         print("\n".join(describe(failure) for failure in failures))
         return 1
+    try:
+        project = check_project_levels(rule_set)
+    except (OSError, RulesError) as error:
+        print(f"akapen check: {error}", file=sys.stderr)
+        return 1
     examples = sum(len(entry.hits) + len(entry.misses) for entry in rule_set.all)
+    project_detail = f"（プロジェクト設定 {project}）" if project is not None else ""
     print(
         f"akapen check: {path} の {len(rule_set.all)} 件、例文 {examples} 件はすべて期待どおりです"
+        f"{project_detail}"
     )
     return 0
