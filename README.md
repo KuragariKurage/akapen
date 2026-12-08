@@ -152,10 +152,10 @@ akapen lint docs/memo.md
 指摘に沿った書き直しをエージェントに頼むには、`akapen-polish` スキルをインストールします。
 
 ```sh
-npx skills add KuragariKurage/akapen
+npx skills add KuragariKurage/akapen -g
 ```
 
-エージェントに「akapen で直して」と伝えてください。エージェントは、文書から直し方が決まる箇所を書き直します。語が指す対象が文書に書いていない箇所は、文を変えずに質問します。
+`-g` を付けると、どのプロジェクトでも使えるようにインストールします。エージェントに「akapen で直して」と伝えてください。エージェントは、文書から直し方が決まる箇所を書き直します。語が指す対象が文書に書いていない箇所は、文を変えずに質問します。
 
 ## 週次スキャン
 
@@ -177,7 +177,7 @@ akapen review
 採用した候補をルールに追加するには `akapen-review` スキルをインストールします。
 
 ```sh
-npx skills add KuragariKurage/akapen
+npx skills add KuragariKurage/akapen -g
 ```
 
 操作を終えたらエージェントに「選んだ」と伝えてください。エージェントが選んだレベルでルールを追加します。
