@@ -21,6 +21,7 @@ SYSTEM_ZONE_FILE = "/etc/localtime"
 DAYS_PER_WEEK = 7
 WHITESPACE = re.compile(r"\s")
 RATE_SCALE = 10_000
+SPARSE_WEEK_DIVISOR = 10
 TEXT_COLUMN_WIDTH = 7
 EMPTY_MESSAGE = "集計できる返答がありません"
 
@@ -185,13 +186,24 @@ def build_report(
 ) -> dict[str, Any]:
     start = range_start(now, weeks).date().isoformat()
     current = week_of(now, now)
-    listed = [
+    in_range = [
         (week, bucket)
         for week, bucket in sorted(stored["weeks"].items())
         if start <= week <= current
     ]
-    if not listed:
-        return {"weeks": [], "totals": [], "rules": []}
+    if not in_range:
+        return {"weeks": [], "omitted_weeks": [], "totals": [], "rules": []}
+    largest_complete = max(
+        (bucket["characters"] for week, bucket in in_range if week != current),
+        default=0,
+    )
+    omitted = {
+        week
+        for week, bucket in in_range
+        if week != current
+        and bucket["characters"] * SPARSE_WEEK_DIVISOR < largest_complete
+    }
+    listed = [(week, bucket) for week, bucket in in_range if week not in omitted]
     columns = [
         {
             "week": week,
@@ -212,7 +224,12 @@ def build_report(
         ),
         reverse=True,
     )
-    return {"weeks": columns, "totals": level_totals(rows, buckets), "rules": rows}
+    return {
+        "weeks": columns,
+        "omitted_weeks": sorted(omitted),
+        "totals": level_totals(rows, buckets),
+        "rules": rows,
+    }
 
 
 def text_columns(values: Iterable[object]) -> str:
@@ -239,6 +256,9 @@ def format_report(report: dict[str, Any]) -> str:
             unmatched.append(rule["label"])
     if unmatched:
         lines.append(f"検出なし {len(unmatched)} 件: {'、'.join(unmatched)}")
+    if omitted := report["omitted_weeks"]:
+        dates = "、".join(week[5:] for week in omitted)
+        lines.append(f"返答の少ない週 {len(omitted)} 件を省略: {dates}")
     if any(week["partial"] for week in weeks):
         lines.append("* は集計中の週")
     return "\n".join(lines)

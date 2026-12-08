@@ -112,7 +112,12 @@ def test_the_stats_route_does_not_read_transcripts(env: dict[str, str]) -> None:
 
     # Assert
     assert status == 200
-    assert json.loads(body) == {"weeks": [], "totals": [], "rules": []}
+    assert json.loads(body) == {
+        "weeks": [],
+        "omitted_weeks": [],
+        "totals": [],
+        "rules": [],
+    }
     assert not path.exists()
 
 
@@ -129,7 +134,12 @@ def test_the_stats_route_serves_empty_lists_without_a_stored_file(
 
     # Assert
     assert status == 200
-    assert json.loads(body) == {"weeks": [], "totals": [], "rules": []}
+    assert json.loads(body) == {
+        "weeks": [],
+        "omitted_weeks": [],
+        "totals": [],
+        "rules": [],
+    }
     assert not path.exists()
 
 
