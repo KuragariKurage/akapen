@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -143,6 +144,35 @@ def test_the_page_has_the_trend_view_and_requests_stats(env: dict[str, str]) -> 
     page = body.decode("utf-8")
     assert 'data-view="stats" aria-pressed="false">検出の推移</button>' in page
     assert 'fetch("stats")' in page
+
+
+def test_the_page_defines_the_chart_colours_series_names_and_trend_column(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    with review(env) as (_, url):
+        # Act
+        status, _, body = request(url)
+
+    # Assert
+    assert status == 200
+    page = body.decode("utf-8")
+    assert set(re.findall(r"--series-1:\s*(#[0-9a-f]+)", page)) == {
+        "#257de0",
+        "#338ced",
+    }
+    assert set(re.findall(r"--series-2:\s*(#[0-9a-f]+)", page)) == {
+        "#f47230",
+        "#e76624",
+    }
+    assert "全体の推移（1 万字あたりの件数）" in page
+    assert "必須ルールの合計" in page
+    assert "推奨ルールの合計" in page
+    assert all(
+        f'"{heading}"' in page for heading in ("ルール", "推移", "最大", "直近の完了週")
+    )
+    assert "createElementNS" in page
+    assert "innerHTML" not in page
 
 
 def test_a_label_with_markup_characters_is_served_verbatim_and_set_as_text(
