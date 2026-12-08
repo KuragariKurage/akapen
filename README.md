@@ -27,9 +27,17 @@
 ## 主な機能
 
 - プロンプトを送るたびに、避けたい語と書き方をエージェントに伝えます。
-- hook でルール違反を検出してエージェントに修正を求めます。Markdown などのファイル編集、GitHub の PR・Issue の作成・編集・コメント投稿（`gh`）、Linear への投稿が対象です。Claude Code では Slack と Notion への投稿もチェックします。
+- hook でルール違反を検出してエージェントに修正を求めます。
 - 会話ログから避けたい語や書き方を探します。ルールに追加するかはローカルのレビュー画面で選べます。
 - 日本語の返答を週ごとに集計し、ルールごとの検出件数の推移を確認できます。
+
+hook の対象は、ファイルの編集と投稿です。
+
+- Markdown などのファイル編集
+- GitHub の PR・Issue の作成・編集・コメント投稿（`gh`）
+- Linear への投稿
+
+Claude Code では Slack と Notion への投稿もチェックします。
 
 初期ルールで検出する文と言い換えの例です。
 
@@ -56,7 +64,7 @@ Follow the README at https://github.com/KuragariKurage/akapen to install akapen,
 uv tool install git+https://github.com/KuragariKurage/akapen
 ```
 
-hook は `akapen` をコマンド名で実行します。Claude Code や Codex を起動するシェルの `PATH` に、`uv tool dir --bin` が返すディレクトリを含めてください。既定値は `~/.local/bin` です。
+hook は `akapen` をコマンド名で実行します。`uv tool dir --bin` が返すディレクトリを、`PATH` に含めてください。対象は、Claude Code や Codex を起動するシェルの `PATH` です。既定値は `~/.local/bin` です。
 
 ### 2. ルールファイルを作る
 
@@ -110,12 +118,12 @@ misses = ["技術書を出版する。"]
 ```
 
 `hits` は検出してほしい例文、`misses` は検出してほしくない例文です。
-`[[usage]]` では `pattern` の代わりに `check` を指定できます。`pattern` と `check` をどちらも省いたエントリーは、入力のたびに渡す一覧に入ります。
+`[[usage]]` では `pattern` の代わりに `check` を指定できます。`pattern` と `check` をどちらも省いたエントリは、入力のたびに渡す一覧に入ります。
 
 `check` で計測方法を選び、検出する値の下限を正の数で `threshold` に指定します。
 `list-item-sentences` は Markdown リストの各項目の文を数えます。
 `list-length-ratio` は最長項目の文字数を最短項目の文字数で割り、比率を求めます。`min_length` には最長項目の文字数の下限を指定できます。
-`sentence-length` は、日本語が 5 分の 1 以上を占める文を計測し、`threshold` 以上の文を検出します。
+`sentence-length` は、日本語が 5 分の 1 以上を占める文を計測します。`threshold` 以上の文を検出します。
 日本語の割合を計算するときは、空白とマスクされた文字を除きます。
 文は改行でも区切ります。見出し、引用、テーブルの行、コードブロックは対象外です。
 文や項目が `reason_pattern` に一致すると、修正案に `reason_suggestion` を使います。
@@ -199,7 +207,7 @@ npx skills add KuragariKurage/akapen -g
 
 操作を終えたらエージェントに「選んだ」と伝えてください。エージェントが選んだレベルでルールを追加します。
 
-毎週自動で実行する場合は、macOS の launchd または Linux の systemd timer を設定します。[定期実行とログインの手順](skills/akapen-review/references/scheduling.md)
+毎週自動で実行する場合は、定期実行を設定します。macOS では launchd、Linux では systemd timer を使います。[定期実行とログインの手順](skills/akapen-review/references/scheduling.md)
 
 ## 検出の推移
 
@@ -258,17 +266,28 @@ akapen が登録した hook だけを入れ替え、ほかの hook や設定は�
 
 ### 設定ファイルを自分で管理している場合
 
-dotfiles などで設定ファイルを管理しているときは、`akapen install` を使わず、次の 2 つを自分で設定します。
+dotfiles などで設定ファイルを管理しているときは、`akapen install` を使いません。hook とルール文書の 2 つを自分で設定します。
 
-- hook のコマンドに `akapen hook <prompt|pre-tool|post-edit|stop> --doc <ルール文書のパス>` を登録する。SessionStart に `akapen notice` を登録すると、未選別の候補を知らせる
-- [テンプレート](src/akapen/data/templates/ja-banned-words.md) をコピーしてルール文書を置き、`akapen render --output <ルール文書のパス>` で語の一覧を生成する
+hook には、次のコマンドを登録します。
+
+```sh
+akapen hook <prompt|pre-tool|post-edit|stop> --doc <ルール文書のパス>
+```
+
+SessionStart に `akapen notice` を登録すると、未選別の候補を知らせます。
+
+ルール文書は、[テンプレート](src/akapen/data/templates/ja-banned-words.md) をコピーして置きます。語の一覧は、次のコマンドで生成します。
+
+```sh
+akapen render --output <ルール文書のパス>
+```
 
 ## コマンド
 
 | コマンド | 内容 |
 |---|---|
 | `akapen init [--force]` | テンプレートからルールファイルを作る |
-| `akapen check [--rules PATH]` | ルールを検証し、各エントリーの `hits` が検出され、`misses` が検出されないことを確認する |
+| `akapen check [--rules PATH]` | ルールを検証し、各エントリの `hits` が検出され、`misses` が検出されないことを確認する |
 | `akapen lint [--rules PATH] [--json] [--fail-on {error,warn}] [PATH ...]` | ファイルや標準入力を読み、修正が必要な箇所と推奨する修正を報告する |
 | `akapen install --agent <claude\|codex> [--dry-run] [--settings PATH] [--doc PATH]` | ルール文書を書き、hook を登録する |
 | `akapen hook <prompt\|pre-tool\|post-edit\|stop> [--doc PATH]` | hook として標準入力の JSON を読み、結果の JSON を標準出力に書く。エラーのときは何も出力せず終了コード 0 で終わる |
@@ -282,7 +301,7 @@ dotfiles などで設定ファイルを管理しているときは、`akapen ins
 | `akapen notice` | 未選別の候補や前回の失敗を、SessionStart hook の JSON で知らせる |
 
 `run` と `scan` の期間は、前回の `run` が成功した時刻から現在までです（初回は直近 7 日）。
-結果は実行ごとに `~/.local/state/akapen/reports/<実行日時>/` に書くので、同じ日に何度実行しても前の結果は消えません。
+結果は実行ごとに `~/.local/state/akapen/reports/<実行日時>/` に書きます。同じ日に何度実行しても前の結果は消えません。
 
 ## 環境変数
 
