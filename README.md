@@ -133,6 +133,16 @@ akapen check
 akapen install --agent claude   # 使っているエージェントごとに
 ```
 
+## 下書きのチェック
+
+`akapen lint` は、指定したファイルをルールに照らして検査します。ファイルを省くと標準入力を読みます。`error` と `warn` の両方について、行番号と修正案を出力します。
+
+```sh
+akapen lint docs/memo.md
+```
+
+`error` を検出すると終了コードは 1 です。`--fail-on warn` を指定すると `warn` でも終了コードは 1 になります。`--json` を指定すると結果を JSON で出力します。
+
 ## 週次スキャン
 
 `akapen run` は Claude CLI を使って会話ログから候補を集めます。`akapen review` でローカルのレビュー画面を開きます。
@@ -185,6 +195,7 @@ dotfiles などで設定ファイルを管理しているときは、`akapen ins
 |---|---|
 | `akapen init [--force]` | テンプレートからルールファイルを作る |
 | `akapen check [--rules PATH]` | ルールを検証し、各エントリーの `hits` が検出され、`misses` が検出されないことを確認する |
+| `akapen lint [--rules PATH] [--json] [--fail-on {error,warn}] [PATH ...]` | ファイルや標準入力を読み、修正が必要な箇所と推奨する修正を報告する |
 | `akapen install --agent <claude\|codex> [--dry-run] [--settings PATH] [--doc PATH]` | ルール文書を書き、hook を登録する |
 | `akapen hook <prompt\|pre-tool\|post-edit\|stop> [--doc PATH]` | hook として標準入力の JSON を読み、結果の JSON を標準出力に書く。エラーのときは何も出力せず終了コード 0 で終わる |
 | `akapen render --output PATH [--rules PATH] [--check]` | ルールからルール文書の語の一覧を作り直す。`--check` は更新が必要なときに失敗する |

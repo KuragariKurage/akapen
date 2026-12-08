@@ -38,6 +38,14 @@ def add_render_parser(commands: argparse._SubParsersAction) -> None:
     )
 
 
+def add_lint_parser(commands: argparse._SubParsersAction) -> None:
+    lint = commands.add_parser("lint", help="check files or standard input")
+    lint.add_argument("--rules", type=Path, default=None)
+    lint.add_argument("--json", action="store_true")
+    lint.add_argument("--fail-on", choices=("error", "warn"), default="error")
+    lint.add_argument("paths", nargs="*", metavar="PATH")
+
+
 def add_setup_parsers(commands: argparse._SubParsersAction) -> None:
     init = commands.add_parser("init", help="copy the rules template")
     init.add_argument("--force", action="store_true", help="overwrite an existing file")
@@ -78,6 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_hook_parser(commands)
     add_render_parser(commands)
     add_setup_parsers(commands)
+    add_lint_parser(commands)
     add_weekly_parsers(commands)
     return parser
 
@@ -129,6 +138,10 @@ def main(argv: list[str] | None = None) -> int:
         from akapen.check import check_rules
 
         return check_rules(args.rules or rules_path())
+    if args.command == "lint":
+        from akapen.lint import lint
+
+        return lint(args.paths, args.rules or rules_path(), args.json, args.fail_on)
     if args.command == "install":
         from akapen.install import install
 
