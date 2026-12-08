@@ -112,6 +112,7 @@ Tests use a rules file under `tmp_path` with one `error` word rule, one `warn` p
 # markup.py: the expression moves here unchanged; transcripts.py imports it.
 JAPANESE: re.Pattern[str]
 
+
 # lists.py: reader_length(item) becomes visible_length(item.text).
 def visible_length(text: str) -> int: ...
 
