@@ -26,6 +26,7 @@ JUDGE_ISOLATION = (
     "--disable-slash-commands",
     "--no-session-persistence",
 )
+LANES = ("preference", "exploration")
 USAGE_NAME_LIMIT = 20
 WORD_LIMIT = 30
 ORIGIN_LIMIT = 60
@@ -89,12 +90,16 @@ def valid_usage(item: dict[str, Any], word: str, sample_lines: set[str]) -> bool
 
 def candidate_record(item: dict[str, Any], word: str, token: str) -> dict[str, Any]:
     identifier = f"usage:{word}" if item["kind"] == "usage" else word
+    lane = item.get("lane")
+    if lane not in LANES:
+        lane = "none"
     return {
         **{
             key: redact(item[key], token) if item[key] is not None else None
             for key in ("origin", "meaning", "suggestion")
         },
         "kind": item["kind"],
+        "lane": None if item["kind"] == "flagged" else lane,
         "count": item["count"],
         "word": word,
         "examples": [
@@ -109,8 +114,13 @@ def candidate_record(item: dict[str, Any], word: str, token: str) -> dict[str, A
     }
 
 
+def valid_lane(item: dict[str, Any]) -> bool:
+    lane = item.get("lane")
+    return lane is None if item["kind"] == "flagged" else lane in LANES
+
+
 def parse_candidates(
-    stdout: str, scan_data: dict[str, Any], token: str
+    stdout: str, scan_data: dict[str, Any], token: str, *, strict_lane: bool = True
 ) -> list[dict[str, Any]]:
     fenced = JSON_FENCE.search(stdout)
     items = json.loads(fenced[1] if fenced else stdout, parse_constant=reject_constant)
@@ -126,7 +136,7 @@ def parse_candidates(
     }
     candidates: list[dict[str, Any]] = []
     for item in items:
-        if not valid_candidate(item):
+        if not valid_candidate(item) or (strict_lane and not valid_lane(item)):
             continue
         word = redact(item["word"], token).strip()
         is_usage = item["kind"] == "usage"
@@ -172,8 +182,17 @@ def keychain_token() -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+def judge_prompt() -> str:
+    return files("akapen").joinpath("data/judge_prompt.md").read_text(encoding="utf-8")
+
+
 def run_judge(
-    input_path: Path, scan_data: dict[str, Any], reports: Path
+    input_path: Path,
+    scan_data: dict[str, Any],
+    reports: Path,
+    prompt: str | None = None,
+    *,
+    strict_lane: bool = True,
 ) -> tuple[list[dict[str, Any]] | None, str]:
     cli = claude_bin()
     env = os.environ.copy()
@@ -183,12 +202,10 @@ def run_judge(
     stdout: bytes | str | None = ""
     stderr: bytes | str | None = ""
     try:
-        prompt = (
-            files("akapen").joinpath("data/judge_prompt.md").read_text(encoding="utf-8")
-        )
+        text = judge_prompt() if prompt is None else prompt
         with input_path.open("rb") as stream:
             result = subprocess.run(
-                [str(cli), "-p", "--output-format", "text", *JUDGE_ISOLATION, prompt],
+                [str(cli), "-p", "--output-format", "text", *JUDGE_ISOLATION, text],
                 cwd=reports,
                 stdin=stream,
                 env=env,
@@ -201,7 +218,7 @@ def run_judge(
         stdout, stderr = result.stdout, result.stderr
         if result.returncode:
             raise ValueError(f"Claude CLI exited with status {result.returncode}")
-        return parse_candidates(stdout, scan_data, token), ""
+        return parse_candidates(stdout, scan_data, token, strict_lane=strict_lane), ""
     except subprocess.TimeoutExpired as error:
         stdout, stderr = error.stdout, error.stderr
         failure = f"Claude CLI timed out after {JUDGE_TIMEOUT_SECONDS} seconds"

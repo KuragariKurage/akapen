@@ -70,7 +70,7 @@ def test_run_omits_a_previously_kept_word_and_publishes_other_candidates(
         reports_of(env) / FIRST_REPORT,
         {"candidates": [reviewed(candidate(WORD), "keep")]},
     )
-    repeated = {**candidate(WORD), "kind": "flagged"}
+    repeated = {**candidate(WORD), "kind": "flagged", "lane": None}
     cli_env = fake_cli(tmp_path, env, json.dumps([repeated, candidate(OTHER_WORD)]))
 
     # Act
