@@ -293,6 +293,7 @@ akapen render --output <ルール文書のパス>
 | `akapen hook <prompt\|pre-tool\|post-edit\|stop> [--doc PATH]` | hook として標準入力の JSON を読み、結果の JSON を標準出力に書く。エラーのときは何も出力せず終了コード 0 で終わる |
 | `akapen render --output PATH [--rules PATH] [--check]` | ルールからルール文書の語の一覧を作り直す。`--check` は更新が必要なときに失敗する |
 | `akapen run [--since TIME]` | 会話ログを読み、Claude CLI で候補を判定して `candidates.json` を書く |
+| `akapen eval-judge --prompt FILE [--label NAME] [--run DIR ...] [--repeats N]` | 実際の Claude CLI を呼び出し、保存済みの実行データで判定プロンプトを評価する |
 | `akapen scan [--since TIME]` | 会話ログを集計して `input.json` に保存する |
 | `akapen stats [--weeks N] [--json]` | 日本語の返答を週ごとに集計し、ルールごとの検出件数の推移を出力する |
 | `akapen review [--path PATH] [--no-open] [--idle-timeout SECONDS]` | 候補を選ぶページを 127.0.0.1 で開く |

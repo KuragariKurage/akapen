@@ -49,6 +49,7 @@ def run_order(name: str) -> tuple[str, int]: ...
 def run_candidates(reports: Path) -> Iterator[tuple[str, list[dict[str, Any]]]]: ...
 def kept_lists(kept: Iterable[dict[str, Any]]) -> dict[str, list[str]]: ...
 
+
 # preferences.py
 def build_preferences(
     rules: Iterable[Rule], candidates: Iterable[dict[str, Any]]
@@ -93,6 +94,7 @@ In `scan_or_run`, the `run` branch adds `"preferences": build_preferences(load_r
 ```python
 # judge.py
 LANES = ("preference", "exploration")
+
 
 def judge_prompt() -> str: ...
 def parse_candidates(
@@ -147,6 +149,7 @@ The prompt test asserts the marker line and that the text contains `preference`,
 # paths.py
 def evaluations_dir() -> Path: ...  # state_dir() / "evaluations"
 
+
 # evaluate.py
 def replay_input(
     run_dir: Path, history: list[dict[str, Any]], rule_set: RuleSet
@@ -158,7 +161,11 @@ def label_candidate(
     snapshot: dict[str, Any],
 ) -> str: ...
 def evaluate_command(
-    prompt: Path, label: str | None, runs: list[Path] | None, repeats: int, now: datetime
+    prompt: Path,
+    label: str | None,
+    runs: list[Path] | None,
+    repeats: int,
+    now: datetime,
 ) -> int: ...
 ```
 

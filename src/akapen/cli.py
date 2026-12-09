@@ -74,6 +74,12 @@ def add_weekly_parsers(commands: argparse._SubParsersAction) -> None:
         options = commands.add_parser(command)
         options.add_argument("--since", type=parse_time)
         options.add_argument("--now", type=parse_time, help=argparse.SUPPRESS)
+    evaluate = commands.add_parser("eval-judge")
+    evaluate.add_argument("--prompt", required=True, type=Path, metavar="FILE")
+    evaluate.add_argument("--label", metavar="NAME")
+    evaluate.add_argument("--run", action="append", type=Path, metavar="DIR")
+    evaluate.add_argument("--repeats", type=positive_integer, default=1, metavar="N")
+    evaluate.add_argument("--now", type=parse_time, help=argparse.SUPPRESS)
     stats = commands.add_parser("stats", help="report weekly rule matches")
     stats.add_argument("--weeks", type=positive_integer, metavar="N")
     stats.add_argument("--json", action="store_true")
@@ -169,6 +175,11 @@ def main(argv: list[str] | None = None) -> int:
         from akapen.scan import notice
 
         return notice()
+    if args.command == "eval-judge":
+        from akapen.evaluate import evaluate_command
+
+        now = args.now or datetime.now().astimezone()
+        return evaluate_command(args.prompt, args.label, args.run, args.repeats, now)
     if args.command == "stats":
         from akapen.stats import DEFAULT_WEEKS, local_time, stats_command
 

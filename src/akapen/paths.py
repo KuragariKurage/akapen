@@ -43,6 +43,10 @@ def reports_dir() -> Path:
     return state_dir() / "reports"
 
 
+def evaluations_dir() -> Path:
+    return state_dir() / "evaluations"
+
+
 def session_dir() -> Path:
     return env_path(SESSION_DIR_ENV, Path(tempfile.gettempdir()) / "akapen-sessions")
 
