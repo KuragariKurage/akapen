@@ -3,7 +3,8 @@
 import fcntl
 import json
 import os
-from collections.abc import Generator, Iterator
+import re
+from collections.abc import Generator, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from http import HTTPStatus
@@ -64,23 +65,48 @@ def candidate_entries(report: dict[str, Any]) -> list[dict[str, Any]]:
     return entries
 
 
-def kept_candidates(reports: Path) -> Iterator[dict[str, Any]]:
-    for path in reports.glob("*/candidates.json"):
+def run_order(name: str) -> tuple[str, int]:
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", name):
+        return name, 1
+    match = re.fullmatch(r"(.+)-([0-9]+)", name)
+    return (match[1], int(match[2])) if match else (name, 1)
+
+
+def run_candidates(reports: Path) -> Iterator[tuple[str, list[dict[str, Any]]]]:
+    paths = sorted(
+        reports.glob("*/candidates.json"), key=lambda path: run_order(path.parent.name)
+    )
+    for path in paths:
         try:
-            kept = [
-                item
-                for item in candidate_entries(read_object(path))
-                if item.get("decision") == "keep"
-            ]
+            entries = candidate_entries(read_object(path))
+        except (OSError, RecursionError, TypeError, ValueError):
+            continue
+        yield path.parent.name, entries
+
+
+def kept_candidates(reports: Path) -> Iterator[dict[str, Any]]:
+    for _, entries in run_candidates(reports):
+        try:
+            kept = [item for item in entries if item.get("decision") == "keep"]
             for item in kept:
                 word = item.get("word")
                 if not isinstance(word, str) or not isinstance(item.get("id"), str):
                     raise TypeError("Expected a word and id for each kept candidate")
                 # JSON can decode escaped surrogates that cannot go in the UTF-8 input.
                 word.encode("utf-8")
-        except (OSError, RecursionError, TypeError, ValueError):
+        except (TypeError, ValueError):
             continue
         yield from kept
+
+
+def kept_lists(kept: Iterable[dict[str, Any]]) -> dict[str, list[str]]:
+    words: set[str] = set()
+    usages: set[str] = set()
+    for item in kept:
+        word = item.get("word")
+        if isinstance(word, str):
+            (usages if item.get("kind") == "usage" else words).add(word)
+    return {"kept": sorted(words), "kept_usages": sorted(usages)}
 
 
 def with_defaults(item: dict[str, Any]) -> dict[str, Any]:

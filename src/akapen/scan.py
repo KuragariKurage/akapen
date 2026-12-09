@@ -9,14 +9,18 @@ from typing import Any
 
 from akapen.judge import run_judge
 from akapen.paths import reports_dir
+from akapen.preferences import build_preferences
 from akapen.reports import (
     atomic_write,
     candidate_entries,
     kept_candidates,
+    kept_lists,
     latest_candidate_path,
     read_object,
+    run_candidates,
     write_json,
 )
+from akapen.rules import load_rules
 from akapen.transcripts import parse_time, scan_transcripts
 
 RUN_DIRECTORY_FORMAT = "%Y-%m-%dT%H%M%S"
@@ -36,7 +40,6 @@ def new_run_directory(reports: Path, now: datetime) -> Path:
 
 
 def update_run_stats(reports: Path, now: datetime, *, use_local_zone: bool) -> None:
-    from akapen.rules import load_rules
     from akapen.stats import DEFAULT_WEEKS, local_time, update_stats_locked
 
     try:
@@ -64,9 +67,10 @@ def scan_or_run(args: argparse.Namespace, reports: Path) -> int:
     kept = list(kept_candidates(reports))
     data = {
         **data,
-        "kept": sorted({item["word"] for item in kept if item.get("kind") != "usage"}),
-        "kept_usages": sorted(
-            {item["word"] for item in kept if item.get("kind") == "usage"}
+        **kept_lists(kept),
+        "preferences": build_preferences(
+            load_rules().all,
+            (item for _, entries in run_candidates(reports) for item in entries),
         ),
     }
     write_json(input_path, data)
