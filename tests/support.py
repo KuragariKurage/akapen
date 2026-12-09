@@ -235,6 +235,7 @@ def candidate(word: str) -> dict:
         "meaning": "設定に含まれる項目です。",
         "suggestion": "項目、設定値",
         "kind": "judged",
+        "lane": "preference",
         "count": 3,
         "examples": ["設定" * 50, "更新", "対象外"],
     }
