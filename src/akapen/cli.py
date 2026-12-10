@@ -65,6 +65,9 @@ def add_setup_parsers(commands: argparse._SubParsersAction) -> None:
     install = commands.add_parser("install", help="write the rule document and hooks")
     install.add_argument("--agent", choices=("claude", "codex"), required=True)
     install.add_argument("--dry-run", action="store_true")
+    install.add_argument(
+        "--force", action="store_true", help="skip rule document ownership checks"
+    )
     install.add_argument("--settings", type=Path, default=None)
     install.add_argument("--doc", type=Path, default=None)
 
@@ -166,7 +169,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "install":
         from akapen.install import install
 
-        return install(args.agent, rules_path(), args.doc, args.settings, args.dry_run)
+        return install(
+            args.agent, rules_path(), args.doc, args.settings, args.dry_run, args.force
+        )
     if args.command == "render":
         from akapen.render import render_file
 
