@@ -255,13 +255,26 @@ error      6.0     5.0     4.0  確かめる、確かめ
 | エージェント | ルール文書 | hook の設定 |
 |---|---|---|
 | Claude Code | `~/.claude/rules/ja-banned-words.md` | `~/.claude/settings.json` |
-| Codex | `~/.codex/AGENTS.md` の `<!-- akapen:begin -->` から `<!-- akapen:end -->` まで | `~/.codex/hooks.json` |
+| Codex | `~/.codex/AGENTS.md` | `~/.codex/hooks.json` |
 
-akapen が登録した hook だけを入れ替え、ほかの hook や設定はそのまま残します。
+Claude Code と Codex のルール文書は、管理ブロックに書きます。
+管理ブロックは `<!-- akapen:begin -->` で始まり、`<!-- akapen:end -->` で終わります。
+更新するときは、ブロックの外の内容をそのまま残します。
+
+Claude Code では、既存の文書に空白以外の内容があり、管理ブロックがなければ停止します。
+どちらのエージェントでも、管理ブロックの外に `akapen render` の生成マーカーがあれば停止します。
+この場合はファイルを変更せず、`--dry-run` でも終了コード 1 を返します。
+`--force` を付けると、Claude Code では文書全体を上書きします。
+Codex では、`--force` を付けると管理ブロックの追加または更新を続けます。
+
+akapen を直接呼ぶ hook は、登録内容が変わったときに入れ替えます。
+ラッパがそのイベントに対応する akapen のサブコマンドを呼ぶ場合は、既存の hook を使います。
+既存の hook が別のルール文書を参照する場合は、両方のパスを通知します。
+hook の追加を省略したイベント名は、`--dry-run` でも出力します。
 ルールが変わっていなければ、何度実行しても同じ結果になります。
 内容が変わったファイルは、更新前の内容を `.bak` に残します。
 
-`--dry-run` を付けると、差分だけを出力します。
+`--dry-run` を付けると、ファイルに書き込まずに差分を出力します。
 書き込み先は `--settings` と `--doc` で変えられます。
 
 ### 設定ファイルを自分で管理している場合
@@ -289,7 +302,7 @@ akapen render --output <ルール文書のパス>
 | `akapen init [--force]` | テンプレートからルールファイルを作る |
 | `akapen check [--rules PATH]` | ルールを検証し、各エントリの `hits` が検出され、`misses` が検出されないことを確認する |
 | `akapen lint [--rules PATH] [--json] [--fail-on {error,warn}] [PATH ...]` | ファイルや標準入力を読み、修正が必要な箇所と推奨する修正を報告する |
-| `akapen install --agent <claude\|codex> [--dry-run] [--settings PATH] [--doc PATH]` | ルール文書を書き、hook を登録する |
+| `akapen install --agent <claude\|codex> [--dry-run] [--force] [--settings PATH] [--doc PATH]` | ルール文書を書き、hook を登録する |
 | `akapen hook <prompt\|pre-tool\|post-edit\|stop> [--doc PATH]` | hook として標準入力の JSON を読み、結果の JSON を標準出力に書く。エラーのときは何も出力せず終了コード 0 で終わる |
 | `akapen render --output PATH [--rules PATH] [--check]` | ルールからルール文書の語の一覧を作り直す。`--check` は更新が必要なときに失敗する |
 | `akapen run [--since TIME]` | 会話ログを読み、Claude CLI で候補を判定して `candidates.json` を書く |

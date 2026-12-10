@@ -51,6 +51,7 @@ misses = ["花束を贈る。"]
 
 1. `akapen check` を実行し、すべての例文が期待どおりになるまで `pattern` と例文を直す
 2. 使っているエージェントごとに `akapen install --agent claude` と `akapen install --agent codex` を実行し、ルール文書と hook を更新する
+   文書の管理が競合して終了コード 1 なら、`--force` を付けず、ユーザに伝えて既存の `render` と反映手順に従う。
 3. `akapen mark-applied <id>...` で、反映した候補を反映済みにする
 
 ルールファイルがバージョン管理しているリポジトリにあるときは、そのリポジトリの手順に従って変更をコミットし、レビューを受ける。

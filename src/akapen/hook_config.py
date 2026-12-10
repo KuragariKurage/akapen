@@ -1,5 +1,6 @@
 """Build the akapen hook registrations and merge them into an agent's hook settings."""
 
+import os
 import shlex
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -53,75 +54,165 @@ def command_line(executable: str, registration: Registration, doc: str) -> str:
     return shlex.join((executable, *args))
 
 
-def managed_groups(agent: str, executable: str, doc: str) -> dict[str, dict]:
+def managed_group(registration: Registration, executable: str, doc: str) -> dict:
     return {
-        registration.event: {
-            **(
-                {"matcher": registration.matcher}
-                if registration.matcher is not None
-                else {}
-            ),
-            "hooks": [
-                {
-                    "type": "command",
-                    "command": command_line(executable, registration, doc),
-                    "timeout": HOOK_TIMEOUT_SECONDS,
-                }
-            ],
-        }
-        for registration in REGISTRATIONS[agent]
+        **(
+            {"matcher": registration.matcher}
+            if registration.matcher is not None
+            else {}
+        ),
+        "hooks": [
+            {
+                "type": "command",
+                "command": command_line(executable, registration, doc),
+                "timeout": HOOK_TIMEOUT_SECONDS,
+            }
+        ],
     }
 
 
-def is_managed_handler(handler: object) -> bool:
+def command_words(handler: object) -> tuple[str, ...]:
     if not isinstance(handler, dict):
-        return False
+        return ()
     command = handler.get("command")
     if not isinstance(command, str):
-        return False
+        return ()
     try:
-        words = shlex.split(command)
+        return tuple(shlex.split(command))
     except ValueError:
-        return False
-    return (
-        len(words) >= 2
-        and (words[0] == "akapen" or words[0].endswith("/akapen"))
-        and words[1] in MANAGED_SUBCOMMANDS
+        return ()
+
+
+def is_akapen(executable: str) -> bool:
+    return executable == "akapen" or executable.endswith("/akapen")
+
+
+def is_managed_command(words: tuple[str, ...]) -> bool:
+    return len(words) >= 2 and is_akapen(words[0]) and words[1] in MANAGED_SUBCOMMANDS
+
+
+def hook_handlers(group: object) -> list[Any]:
+    handlers = group.get("hooks") if isinstance(group, dict) else None
+    return handlers if isinstance(handlers, list) else []
+
+
+def delegated_arguments(
+    handler: object, subcommand: tuple[str, ...]
+) -> tuple[str, ...] | None:
+    words = command_words(handler)
+    for index, word in enumerate(words[1:], start=1):
+        start, end = index + 1, index + 1 + len(subcommand)
+        if is_akapen(word) and words[start:end] == subcommand:
+            return words[end:]
+    return None
+
+
+def doc_values(arguments: tuple[str, ...]) -> Iterator[str]:
+    words = iter(arguments)
+    for word in words:
+        if word == "--doc":
+            if (value := next(words, None)) is not None:
+                yield value
+        elif word.startswith("--doc="):
+            yield word.removeprefix("--doc=")
+
+
+def wrapped_doc_values(
+    group: object, subcommand: tuple[str, ...]
+) -> tuple[str, ...] | None:
+    delegations = tuple(
+        arguments
+        for handler in hook_handlers(group)
+        if (arguments := delegated_arguments(handler, subcommand)) is not None
+    )
+    if not delegations:
+        return None
+    return tuple(value for arguments in delegations for value in doc_values(arguments))
+
+
+def equivalent_handler(group: object, planned: dict) -> dict | None:
+    if not isinstance(group, dict) or group.get("matcher") != planned.get("matcher"):
+        return None
+    expected = planned["hooks"][0]
+    expected_words = command_words(expected)
+    return next(
+        (
+            handler
+            for handler in hook_handlers(group)
+            if isinstance(handler, dict)
+            and handler.get("type") == expected["type"]
+            and handler.get("timeout") == expected["timeout"]
+            and is_managed_command(words := command_words(handler))
+            and tuple(map(os.path.expandvars, words)) == expected_words
+        ),
+        None,
     )
 
 
-def unmanaged_groups(groups: list[Any]) -> Iterator[Any]:
-    for group in groups:
-        handlers = group.get("hooks") if isinstance(group, dict) else None
-        if not isinstance(handlers, list):
-            yield group
+def merge_event(
+    groups: list[Any], planned: dict | None, args: tuple[str, ...]
+) -> tuple[list[Any], tuple[str, ...] | None]:
+    wrapped_groups = {
+        index: docs
+        for index, group in enumerate(groups)
+        if args and (docs := wrapped_doc_values(group, args)) is not None
+    }
+    pending = None if wrapped_groups else planned
+    merged: list[Any] = []
+    for index, group in enumerate(groups):
+        if index in wrapped_groups:
+            merged.append(group)
             continue
-        kept = [handler for handler in handlers if not is_managed_handler(handler)]
+        equivalent = equivalent_handler(group, pending) if pending is not None else None
+        if equivalent is not None:
+            pending = None
+        handlers = hook_handlers(group)
+        kept = [
+            handler
+            for handler in handlers
+            if handler is equivalent or not is_managed_command(command_words(handler))
+        ]
         if len(kept) == len(handlers):
-            yield group
+            merged.append(group)
         elif kept:
-            yield {**group, "hooks": kept}
+            merged.append({**group, "hooks": kept})
+    if pending is not None:
+        merged.append(pending)
+    wrapped_docs = tuple(doc for docs in wrapped_groups.values() for doc in docs)
+    return merged, wrapped_docs if wrapped_groups else None
 
 
-def merge_hooks(existing: dict[str, Any], managed: dict[str, dict]) -> dict[str, Any]:
+def merge_hooks(
+    existing: dict[str, Any], agent: str, executable: str, doc: str
+) -> tuple[dict[str, Any], dict[str, tuple[str, ...]]]:
+    registrations = {
+        registration.event: registration for registration in REGISTRATIONS[agent]
+    }
     merged: dict[str, Any] = {}
-    for event, groups in existing.items():
+    wrapped_events: dict[str, tuple[str, ...]] = {}
+    for event in dict.fromkeys((*existing, *registrations)):
+        groups = existing.get(event, [])
         if not isinstance(groups, list):
             raise HookConfigError(f"hooks.{event} がリストではありません")
-        kept = list(unmanaged_groups(groups))
-        group = managed.get(event)
-        if group is not None:
-            merged[event] = [*kept, group]
-        elif kept or not groups:
+        registration = registrations.get(event)
+        planned = managed_group(registration, executable, doc) if registration else None
+        kept, wrapped_docs = merge_event(
+            groups, planned, registration.args if registration else ()
+        )
+        if kept or not groups:
             merged[event] = kept
-    additions = {event: [group] for event, group in managed.items()}
-    return {**merged, **{e: g for e, g in additions.items() if e not in merged}}
+        if wrapped_docs is not None:
+            wrapped_events[event] = wrapped_docs
+    return merged, wrapped_events
 
 
-def merge_settings(settings: object, managed: dict[str, dict]) -> dict[str, Any]:
+def merge_settings(
+    settings: object, agent: str, executable: str, doc: str
+) -> tuple[dict[str, Any], dict[str, tuple[str, ...]]]:
     if not isinstance(settings, dict):
         raise HookConfigError("最上位が JSON のオブジェクトではありません")
     hooks = settings.get("hooks", {})
     if not isinstance(hooks, dict):
         raise HookConfigError("hooks が JSON のオブジェクトではありません")
-    return {**settings, "hooks": merge_hooks(hooks, managed)}
+    merged, wrapped_events = merge_hooks(hooks, agent, executable, doc)
+    return {**settings, "hooks": merged}, wrapped_events
