@@ -13,6 +13,7 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 
 ACCEPTED_LEVELS = {"ban": "error", "warn": "warn"}
+STATE_FILE = "state.json"
 
 
 def reject_constant(value: str) -> None:
@@ -26,6 +27,11 @@ def read_object(path: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise TypeError(f"Expected a JSON object at {path}")
     return data
+
+
+def read_scan_state(reports: Path) -> dict[str, Any]:
+    path = reports / STATE_FILE
+    return read_object(path) if path.exists() else {}
 
 
 def atomic_write(path: Path, text: str) -> None:

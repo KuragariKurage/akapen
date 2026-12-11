@@ -14,8 +14,11 @@ CODEX_SESSIONS_ENV = "AKAPEN_CODEX_SESSIONS"
 CLAUDE_BIN_ENV = "AKAPEN_CLAUDE_BIN"
 KEYCHAIN_SERVICE_ENV = "AKAPEN_KEYCHAIN_SERVICE"
 SECURITY_BIN_ENV = "AKAPEN_SECURITY_BIN"
+LAUNCHCTL_BIN_ENV = "AKAPEN_LAUNCHCTL_BIN"
+SYSTEMCTL_BIN_ENV = "AKAPEN_SYSTEMCTL_BIN"
 DEFAULT_KEYCHAIN_SERVICE = "akapen"
 DEFAULT_SECURITY_BIN = "/usr/bin/security"
+DEFAULT_LAUNCHCTL_BIN = "/bin/launchctl"
 
 
 def env_path(name: str, default: Path) -> Path:
@@ -71,3 +74,23 @@ def keychain_service() -> str:
 
 def security_bin() -> str:
     return os.environ.get(SECURITY_BIN_ENV) or DEFAULT_SECURITY_BIN
+
+
+def launchctl_bin() -> str:
+    return os.environ.get(LAUNCHCTL_BIN_ENV) or DEFAULT_LAUNCHCTL_BIN
+
+
+def systemctl_bin() -> str | None:
+    return shutil.which(os.environ.get(SYSTEMCTL_BIN_ENV) or "systemctl")
+
+
+def launch_agents_dir() -> Path:
+    return Path.home() / "Library/LaunchAgents"
+
+
+def akapen_log_path() -> Path:
+    return Path.home() / "Library/Logs/akapen.log"
+
+
+def systemd_user_dir() -> Path:
+    return env_path("XDG_CONFIG_HOME", Path.home() / ".config") / "systemd/user"

@@ -246,7 +246,7 @@ npx skills add KuragariKurage/akapen -g
 
 操作を終えたらエージェントに「選んだ」と伝えてください。エージェントが選んだレベルでルールを追加します。
 
-毎週自動で実行する場合は、定期実行を設定します。macOS では launchd、Linux では systemd timer を使います。[定期実行とログインの手順](skills/akapen-review/references/scheduling.md)
+`akapen schedule install` で定期実行を登録します。既定では毎週金曜の 17:00 にスキャンします。実行時刻や有効・無効は `config.toml` で変更できます。[定期実行とログインの手順](skills/akapen-review/references/scheduling.md)
 
 ## 検出の推移
 
@@ -297,7 +297,8 @@ error      6.0     5.0     4.0  確かめる、確かめ
 | Codex | `~/.codex/AGENTS.md` | `~/.codex/hooks.json` |
 
 Claude Code と Codex のルール文書は、管理ブロックに書きます。
-管理ブロックは `<!-- akapen:begin -->` で始まり、`<!-- akapen:end -->` で終わります。
+管理ブロックの開始は `<!-- akapen:begin -->` で示します。
+終了は `<!-- akapen:end -->` で示します。
 更新するときは、ブロックの外の内容をそのまま残します。
 
 Claude Code では、既存の文書に空白以外の内容があり、管理ブロックがなければ停止します。

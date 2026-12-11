@@ -77,6 +77,8 @@ def add_weekly_parsers(commands: argparse._SubParsersAction) -> None:
         options = commands.add_parser(command)
         options.add_argument("--since", type=parse_time)
         options.add_argument("--now", type=parse_time, help=argparse.SUPPRESS)
+        if command == "run":
+            options.add_argument("--if-due", action="store_true")
     evaluate = commands.add_parser("eval-judge")
     evaluate.add_argument("--prompt", required=True, type=Path, metavar="FILE")
     evaluate.add_argument("--label", metavar="NAME")
@@ -112,7 +114,23 @@ def build_parser() -> argparse.ArgumentParser:
     add_setup_parsers(commands)
     add_lint_parser(commands)
     add_weekly_parsers(commands)
+    add_schedule_parser(commands)
     return parser
+
+
+def add_schedule_parser(commands: argparse._SubParsersAction) -> None:
+    schedule = commands.add_parser("schedule", help="manage scheduled scans")
+    schedule.add_argument("--platform", default=sys.platform, help=argparse.SUPPRESS)
+    actions = schedule.add_subparsers(dest="schedule_action", required=True)
+    for action in ("install", "uninstall", "status"):
+        options = actions.add_parser(action)
+        options.add_argument(
+            "--platform", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+        )
+        if action == "status":
+            options.add_argument("--now", type=parse_time, help=argparse.SUPPRESS)
+        else:
+            options.add_argument("--dry-run", action="store_true")
 
 
 def review_command(args: argparse.Namespace, reports: Path) -> int:
@@ -180,6 +198,13 @@ def main(argv: list[str] | None = None) -> int:
         from akapen.scan import notice
 
         return notice()
+    if args.command == "schedule":
+        if args.platform not in ("darwin", "linux"):
+            print(f"この OS には対応していません（{args.platform}）。", file=sys.stderr)
+            return 1
+        from akapen.schedule_jobs import schedule_command
+
+        return schedule_command(args)
     if args.command == "eval-judge":
         from akapen.evaluate import evaluate_command
 
