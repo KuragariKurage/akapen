@@ -40,6 +40,7 @@ FAILURE_NOTICE = (
     "最初の返答でユーザーに一言知らせてください。"
     "ログインが切れているときは akapen-review スキルの"
     "references/scheduling.md にある「無人実行のログイン」の手順を案内してください。"
+    "akapen run を手動で実行すると再試行できることも伝えてください。"
 )
 
 
@@ -148,8 +149,10 @@ def codex(role: str, text: str, phase: str | None = None) -> dict:
     return {"timestamp": RECENT, "type": "response_item", "payload": payload}
 
 
-def invoke(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
-    clock = ("--now", NOW) if args[0] in {"scan", "run"} else ()
+def invoke(
+    env: dict[str, str], *args: str, now: str = NOW
+) -> subprocess.CompletedProcess[str]:
+    clock = ("--now", now) if args[0] in {"scan", "run"} else ()
     return subprocess.run(
         [*AKAPEN, *args, *clock],
         input='{"hook_event_name":"SessionStart"}' if args[0] == "notice" else "",
@@ -177,6 +180,7 @@ def write_fake_claude(
     cli.parent.mkdir(parents=True, exist_ok=True)
     cli.write_text(
         "#!/bin/sh\n"
+        f"printf 'called\\n' >> {shlex.quote(str(tmp_path / 'judge-calls'))}\n"
         f'for arg in "$@"; do printf "%s\\0" "$arg"; done > {shlex.quote(str(tmp_path / "argv"))}\n'
         'test "$1" = -p || exit 2\n'
         'test "$PWD" -ef "$AKAPEN_STATE_DIR/reports" || exit 4\n'

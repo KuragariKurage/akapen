@@ -11,19 +11,23 @@ from akapen.judge import run_judge
 from akapen.paths import reports_dir
 from akapen.preferences import build_preferences
 from akapen.reports import (
+    STATE_FILE,
     atomic_write,
     candidate_entries,
     kept_candidates,
     kept_lists,
     latest_candidate_path,
     read_object,
+    read_scan_state,
     run_candidates,
     write_json,
 )
 from akapen.rules import load_rules
+from akapen.schedule import ScheduleError, is_due, load_schedule
 from akapen.transcripts import parse_time, scan_transcripts
 
 RUN_DIRECTORY_FORMAT = "%Y-%m-%dT%H%M%S"
+SCHEDULE_ERROR_LOG = "schedule_error.log"
 
 
 def new_run_directory(reports: Path, now: datetime) -> Path:
@@ -50,20 +54,66 @@ def update_run_stats(reports: Path, now: datetime, *, use_local_zone: bool) -> N
 
 
 def scan_or_run(args: argparse.Namespace, reports: Path) -> int:
+    from akapen.stats import local_time
+
     now = args.now or datetime.now().astimezone()
-    state_path = reports / "state.json"
-    state = read_object(state_path) if state_path.exists() else {}
+    try:
+        state = (
+            due_run_state(reports, args.now or local_time(now))
+            if args.command == "run" and args.if_due
+            else read_scan_state(reports)
+        )
+    except ScheduleError as error:
+        log = reports / SCHEDULE_ERROR_LOG
+        atomic_write(log, f"{error}\n")
+        write_json(
+            reports / "last_error.json", {"path": str(log), "at": now.isoformat()}
+        )
+        print(error, file=sys.stderr)
+        return 1
+    if state is None:
+        return 0
+    if args.command == "run":
+        state = {**state, "last_attempt": now.isoformat()}
+        write_json(reports / STATE_FILE, state)
     last_run = state.get("last_run")
     since = args.since or (
         parse_time(last_run) if last_run is not None else now - timedelta(days=7)
     )
     directory = new_run_directory(reports, now)
     data = scan_transcripts(since, now)
-    input_path = directory / "input.json"
     if args.command == "scan":
+        input_path = directory / "input.json"
         write_json(input_path, data)
         print(input_path)
         return 0
+    return judge_scan(
+        reports, directory, data, state, now, use_local_zone=args.now is None
+    )
+
+
+def due_run_state(reports: Path, now: datetime) -> dict[str, Any] | None:
+    config = load_schedule()
+    error_path = reports / "last_error.json"
+    if read_notice_report(error_path).get("path") == str(reports / SCHEDULE_ERROR_LOG):
+        error_path.unlink(missing_ok=True)
+    if not config.enabled:
+        return None
+    state = read_scan_state(reports)
+    if is_due(config, now, state.get("last_run"), state.get("last_attempt")):
+        return state
+    return None
+
+
+def judge_scan(
+    reports: Path,
+    directory: Path,
+    data: dict[str, Any],
+    state: dict[str, Any],
+    now: datetime,
+    *,
+    use_local_zone: bool,
+) -> int:
     kept = list(kept_candidates(reports))
     data = {
         **data,
@@ -73,8 +123,9 @@ def scan_or_run(args: argparse.Namespace, reports: Path) -> int:
             (item for _, entries in run_candidates(reports) for item in entries),
         ),
     }
+    input_path = directory / "input.json"
     write_json(input_path, data)
-    update_run_stats(reports, now, use_local_zone=args.now is None)
+    update_run_stats(reports, now, use_local_zone=use_local_zone)
     last_error_path = reports / "last_error.json"
     candidates, error = run_judge(input_path, data, reports)
     if candidates is None:
@@ -94,7 +145,7 @@ def scan_or_run(args: argparse.Namespace, reports: Path) -> int:
         },
     )
     write_json(reports / "latest.json", {"path": str(path)})
-    write_json(state_path, {**state, "last_run": now.isoformat()})
+    write_json(reports / STATE_FILE, {**state, "last_run": now.isoformat()})
     last_error_path.unlink(missing_ok=True)
     print(path)
     return 0
@@ -145,6 +196,7 @@ def last_error_notice(reports: Path) -> str:
         "最初の返答でユーザーに一言知らせてください。"
         "ログインが切れているときは akapen-review スキルの"
         "references/scheduling.md にある「無人実行のログイン」の手順を案内してください。"
+        "akapen run を手動で実行すると再試行できることも伝えてください。"
     )
 
 

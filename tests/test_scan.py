@@ -88,6 +88,7 @@ def test_scan_resumes_at_last_run_unless_since_overrides_it(
     # Assert
     assert resumed["sample"] == ["開始時刻の回答です。"]
     assert overridden["sample"] == ["開始時刻の回答です。", "直前の回答です。"]
+    assert read_json(reports_of(env) / "state.json") == {"last_run": since}
 
 
 def test_claude_complaint_includes_context_around_the_quoted_word(
@@ -329,7 +330,7 @@ def test_run_publishes_deduplicated_valid_candidates_and_advances_state(
     assert read_json(reports / "state.json")["last_run"] == report["period"]["until"]
 
 
-def test_run_failure_preserves_state_and_records_cli_output(
+def test_run_failure_preserves_previous_success_and_records_cli_output(
     env: dict[str, str], tmp_path: Path
 ) -> None:
     # Arrange
@@ -352,7 +353,7 @@ def test_run_failure_preserves_state_and_records_cli_output(
     for result, log, output in outcomes:
         assert result.returncode == 1
         assert "fake stderr" in log and output in log
-    assert read_json(state) == original
+    assert read_json(state) == {**original, "last_attempt": NOW}
     assert not (reports / DAY / "candidates.json").exists()
     assert not (reports / "latest.json").exists()
 
@@ -375,7 +376,7 @@ def test_failure_redacts_the_oauth_token(env: dict[str, str], tmp_path: Path) ->
     assert "stdout:\n[redacted]\n" in log
 
 
-def test_failed_run_records_a_session_start_notice_with_the_log_path(
+def test_judge_failure_notice_ends_with_the_manual_retry_sentence(
     env: dict[str, str], tmp_path: Path
 ) -> None:
     # Arrange
