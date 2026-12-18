@@ -236,43 +236,16 @@ fi
 ln -s rules-gist/rules.toml rules.toml && akapen check
 ```
 
-#### 日常の同期
+#### スキルのインストールと使い方
 
-各端末で次のコマンドを実行しておくと、手元のルールを検証して変更を送受信します。
-同期が終わるたびに 60 秒待ちます。自動同期にスキルは不要です。
-
-```sh
-cd ~/.config/akapen/rules-gist &&
-while akapen check && ~/.local/share/git-sync/git-sync -s; do
-  sleep 60
-done
-```
-
-ターミナルを閉じるか、検証や同期に失敗すると停止します。再開するときは同じコマンドを実行します。
-編集時は `~/.config/akapen/rules-gist/rules.toml` を開いてください。
-同期後にルール文書も更新するには、使うエージェントごとに `akapen install` を実行します。
-
-#### 同期状況の確認と復旧
-
-エージェントに同期状況の確認や競合の解消を頼むには、[akapen-sync](skills/akapen-sync/SKILL.md) をインストールします。
+初回の設定を終えたら、各端末に [akapen-sync](skills/akapen-sync/SKILL.md) をインストールします。
 
 ```sh
 npx skills add KuragariKurage/akapen -g --skill akapen-sync
 ```
 
-「akapen のルールは同期できている？」と聞くと、手元と Gist の差を確認します。
-「今すぐ同期して」「同期が止まったので直して」と頼むこともできます。
-
-両方の端末でファイルの末尾にルールを追記すると、競合することがあります。
-競合マーカーが残っている間、akapen はルールを読み込めません。
-自分で解消するときは、同期が止まった端末の `rules-gist` で `git status` を確認します。
-rebase 中なら、`rules.toml` を編集して必要なルールを残し、競合マーカーを削除します。
-
-```sh
-akapen check && git add rules.toml && git rebase --continue
-```
-
-rebase が終わったら、自動同期を再開してください。
+エージェントに「akapen のルールの自動同期を始めて」と伝えてください。
+「今すぐ同期して」「同期できている？」「競合を解消して同期を再開して」とも頼めます。
 
 ### プロジェクトごとのルールレベル
 
