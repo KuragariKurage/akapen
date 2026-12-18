@@ -15,7 +15,7 @@ def frontmatter(text: str) -> dict[str, str]:
     return {key: value for key, value in pairs}
 
 
-@pytest.mark.parametrize("name", ["akapen-review", "akapen-polish"])
+@pytest.mark.parametrize("name", ["akapen-review", "akapen-polish", "akapen-sync"])
 def test_skill_frontmatter_names_the_skill_with_a_description(name: str) -> None:
     # Arrange
     text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")

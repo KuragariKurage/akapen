@@ -191,11 +191,14 @@ akapen install --agent claude   # 使っているエージェントごとに
 [git-sync](https://github.com/simonthum/git-sync) と GitHub の Secret Gist を使う例です。
 語と書き方を含む `rules.toml` だけを共有し、`config.toml` は端末ごとに管理します。
 ここでは macOS または Linux で、既定の設定ディレクトリを使います。
+
+#### 初回の設定
+
 各端末に Git と [GitHub CLI](https://cli.github.com/) をインストールします。
 `gh auth login` で同じ GitHub アカウントにログインしてください。
 HTTPS を選んだ場合は、Git の認証にも GitHub CLI を使う設定にします。
 
-#### 最初の端末で Gist を作る
+##### 1. ルールを保存している端末で Gist を作る
 
 [Secret Gist](https://docs.github.com/ja/get-started/writing-on-github/editing-and-sharing-content-with-gists/creating-gists) は URL を知る人なら読めます。
 例文やコメントに機密情報がないか確認してから、ルールを保存している端末で 1 回だけ実行します。
@@ -204,7 +207,7 @@ HTTPS を選んだ場合は、Git の認証にも GitHub CLI を使う設定に�
 akapen check && gh gist create ~/.config/akapen/rules.toml
 ```
 
-#### 各端末でルールを読み込む
+##### 2. 各端末で同じ Gist を参照する
 
 git-sync はリポジトリ単位で動くので、Gist 専用のディレクトリを作ります。
 バックアップなどの新規ファイルは `.git/info/exclude` で除外します。
@@ -233,10 +236,10 @@ fi
 ln -s rules-gist/rules.toml rules.toml && akapen check
 ```
 
-#### 自動同期を開始する
+#### 日常の同期
 
-各端末で次のコマンドを実行します。手元のルールを検証し、変更を送受信します。
-同期が終わるたびに 60 秒待ちます。ターミナルを閉じるか、検証や同期に失敗すると停止します。
+各端末で次のコマンドを実行しておくと、手元のルールを検証して変更を送受信します。
+同期が終わるたびに 60 秒待ちます。自動同期にスキルは不要です。
 
 ```sh
 cd ~/.config/akapen/rules-gist &&
@@ -245,14 +248,24 @@ while akapen check && ~/.local/share/git-sync/git-sync -s; do
 done
 ```
 
-ルールを編集するときは、リンク先の `rules-gist/rules.toml` を開いてください。
+ターミナルを閉じるか、検証や同期に失敗すると停止します。再開するときは同じコマンドを実行します。
+編集時は `~/.config/akapen/rules-gist/rules.toml` を開いてください。
 同期後にルール文書も更新するには、使うエージェントごとに `akapen install` を実行します。
 
-#### 競合を解消する
+#### 同期状況の確認と復旧
+
+エージェントに同期状況の確認や競合の解消を頼むには、[akapen-sync](skills/akapen-sync/SKILL.md) をインストールします。
+
+```sh
+npx skills add KuragariKurage/akapen -g --skill akapen-sync
+```
+
+「akapen のルールは同期できている？」と聞くと、手元と Gist の差を確認します。
+「今すぐ同期して」「同期が止まったので直して」と頼むこともできます。
 
 両方の端末でファイルの末尾にルールを追記すると、競合することがあります。
 競合マーカーが残っている間、akapen はルールを読み込めません。
-同期が止まった端末の `rules-gist` で `git status` を確認します。
+自分で解消するときは、同期が止まった端末の `rules-gist` で `git status` を確認します。
 rebase 中なら、`rules.toml` を編集して必要なルールを残し、競合マーカーを削除します。
 
 ```sh
