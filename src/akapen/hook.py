@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import sys
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -478,7 +479,10 @@ def run(mode: str, stdin: TextIO, doc: str | None = None) -> int:
             pass
         output = hook_output(mode, payload, rule_set, doc)
         if output is not None:
-            print(json.dumps(output))
+            # Hook runners read UTF-8, whatever the locale's stdout encoding is.
+            text = json.dumps(output, ensure_ascii=False) + "\n"
+            sys.stdout.buffer.write(text.encode("utf-8"))
+            sys.stdout.buffer.flush()
     except (OSError, ValueError, RuntimeError, RulesError):
         return 0
     return 0
