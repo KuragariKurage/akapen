@@ -69,6 +69,7 @@ def test_the_real_rules_file_loads_without_validation_errors() -> None:
         "一文に埋もれた 3 つ以上の列挙",
         "60 字以上の文",
         "根拠のないぼかし",
+        "「見る」で確認をぼかす",
     ]
 
 

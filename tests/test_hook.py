@@ -353,6 +353,7 @@ def test_prompt_lists_every_template_word_even_without_session_history(
         "一文に埋もれた 3 つ以上の列挙 → 並べる事柄が 3 つ以上あって一文が長いときは箇条書きにする。短い語の並びは読点のままでよい",
         "60 字以上の文 → 読み返さずに意味が取れるかを確認し、取れなければ 2 文に分ける",
         "根拠のないぼかし → 事実なら言い切る。不確かなら、何が未確認かを書く",
+        "「見る」で確認をぼかす → 「アサートする」「確認する」「検証する」のように、行う操作を名指して書く。画面やログを目で読む操作はそのまま書いてよい",
     ]
     word_list = lines[0].removeprefix(PROMPT_HEADER)
     words = word_list.split("、")
