@@ -186,6 +186,81 @@ akapen check
 akapen install --agent claude   # 使っているエージェントごとに
 ```
 
+### 複数の端末でルールを同期する
+
+[git-sync](https://github.com/simonthum/git-sync) と GitHub の Secret Gist を使う例です。
+語と書き方を含む `rules.toml` だけを共有し、`config.toml` は端末ごとに管理します。
+ここでは macOS または Linux で、既定の設定ディレクトリを使います。
+各端末に Git と [GitHub CLI](https://cli.github.com/) をインストールします。
+`gh auth login` で同じ GitHub アカウントにログインしてください。
+HTTPS を選んだ場合は、Git の認証にも GitHub CLI を使う設定にします。
+
+#### 最初の端末で Gist を作る
+
+[Secret Gist](https://docs.github.com/ja/get-started/writing-on-github/editing-and-sharing-content-with-gists/creating-gists) は URL を知る人なら読めます。
+例文やコメントに機密情報がないか確認してから、ルールを保存している端末で 1 回だけ実行します。
+
+```sh
+akapen check && gh gist create ~/.config/akapen/rules.toml
+```
+
+#### 各端末でルールを読み込む
+
+git-sync はリポジトリ単位で動くので、Gist 専用のディレクトリを作ります。
+バックアップなどの新規ファイルは `.git/info/exclude` で除外します。
+コミットメッセージに端末名が入らないように `syncCommitMsg` を指定します。
+最初の端末も含めて、`GIST_URL` を作成時に表示された URL に置き換えて実行します。
+
+```sh
+git clone https://github.com/simonthum/git-sync.git ~/.local/share/git-sync
+mkdir -p ~/.config/akapen
+cd ~/.config/akapen
+gh gist clone 'GIST_URL' rules-gist
+printf '\n/*\n!/rules.toml\n' >> rules-gist/.git/info/exclude
+branch=$(git -C rules-gist branch --show-current)
+git -C rules-gist config "branch.$branch.syncCommitMsg" "Sync akapen rules"
+git -C rules-gist ls-files
+```
+
+最後のコマンドで `rules.toml` だけが表示されることを確認します。
+手元に独自のルールがあれば、`rules-gist/rules.toml` に取り込んでください。
+続けて、元のファイルを退避し、Gist のファイルへのシンボリックリンクを作ります。
+
+```sh
+if [ -f rules.toml ]; then
+  mv -n rules.toml rules.toml.before-sync
+fi
+ln -s rules-gist/rules.toml rules.toml && akapen check
+```
+
+#### 自動同期を開始する
+
+各端末で次のコマンドを実行します。手元のルールを検証し、変更を送受信します。
+同期が終わるたびに 60 秒待ちます。ターミナルを閉じるか、検証や同期に失敗すると停止します。
+
+```sh
+cd ~/.config/akapen/rules-gist &&
+while akapen check && ~/.local/share/git-sync/git-sync -s; do
+  sleep 60
+done
+```
+
+ルールを編集するときは、リンク先の `rules-gist/rules.toml` を開いてください。
+同期後にルール文書も更新するには、使うエージェントごとに `akapen install` を実行します。
+
+#### 競合を解消する
+
+両方の端末でファイルの末尾にルールを追記すると、競合することがあります。
+競合マーカーが残っている間、akapen はルールを読み込めません。
+同期が止まった端末の `rules-gist` で `git status` を確認します。
+rebase 中なら、`rules.toml` を編集して必要なルールを残し、競合マーカーを削除します。
+
+```sh
+akapen check && git add rules.toml && git rebase --continue
+```
+
+rebase が終わったら、自動同期を再開してください。
+
 ### プロジェクトごとのルールレベル
 
 プロジェクトでルールのレベルを変えるには、`.akapen/rules.toml` を作ります。
