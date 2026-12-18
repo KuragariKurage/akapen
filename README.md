@@ -191,10 +191,12 @@ akapen install --agent claude   # 使っているエージェントごとに
 [git-sync](https://github.com/simonthum/git-sync) と GitHub の Secret Gist を使う例です。
 語と書き方を含む `rules.toml` だけを共有し、`config.toml` は端末ごとに管理します。
 ここでは macOS または Linux で、既定の設定ディレクトリを使います。
+同じ端末のすべての worktree で 1 つのルールファイルを使います。
+プロジェクトごとの `.akapen/rules.toml` は同期の対象外です。
 
 #### 初回の設定
 
-各端末に Git と [GitHub CLI](https://cli.github.com/) をインストールします。
+各端末で Git、[GitHub CLI](https://cli.github.com/)、`python3` を使えるようにします。
 `gh auth login` で同じ GitHub アカウントにログインしてください。
 HTTPS を選んだ場合は、Git の認証にも GitHub CLI を使う設定にします。
 
@@ -209,32 +211,45 @@ akapen check && gh gist create ~/.config/akapen/rules.toml
 
 ##### 2. 各端末で同じ Gist を参照する
 
-git-sync はリポジトリ単位で動くので、Gist 専用のディレクトリを作ります。
-バックアップなどの新規ファイルは `.git/info/exclude` で除外します。
-コミットメッセージに端末名が入らないように `syncCommitMsg` を指定します。
+git-sync は専用のディレクトリ `rules-gist` で動かします。
+使用中のルールと同期用のコピーを分けておくと、競合しても手元のルールを使い続けられます。
 最初の端末も含めて、`GIST_URL` を作成時に表示された URL に置き換えて実行します。
 
 ```sh
 git clone https://github.com/simonthum/git-sync.git ~/.local/share/git-sync
 mkdir -p ~/.config/akapen
-cd ~/.config/akapen
-gh gist clone 'GIST_URL' rules-gist
-printf '\n/*\n!/rules.toml\n' >> rules-gist/.git/info/exclude
-branch=$(git -C rules-gist branch --show-current)
-git -C rules-gist config "branch.$branch.syncCommitMsg" "Sync akapen rules"
-git -C rules-gist ls-files
+gh gist clone 'GIST_URL' ~/.config/akapen/rules-gist &&
+  git -C ~/.config/akapen/rules-gist ls-files
 ```
 
 最後のコマンドで `rules.toml` だけが表示されることを確認します。
-手元に独自のルールがあれば、`rules-gist/rules.toml` に取り込んでください。
-続けて、元のファイルを退避し、Gist のファイルへのシンボリックリンクを作ります。
+すでに手元にルールがあるときは、次の 2 つのファイルを見比べます。
+
+- 手元の `~/.config/akapen/rules.toml`
+- Gist から取得した `~/.config/akapen/rules-gist/rules.toml`
+
+内容が異なる場合は、残したいルールをまとめて両方に同じ内容を保存します。
+シンボリックリンクは使いません。次のコマンドで送受信先と比較用のルールを記録します。
 
 ```sh
-if [ -f rules.toml ]; then
-  mv -n rules.toml rules.toml.before-sync
-fi
-ln -s rules-gist/rules.toml rules.toml && akapen check
+(
+  set -e
+  cd ~/.config/akapen/rules-gist
+  akapen check --rules rules.toml
+  if [ ! -e ../rules.toml ]; then
+    cp -n rules.toml ../rules.toml
+  fi
+  cmp rules.toml ../rules.toml
+  branch=$(git branch --show-current)
+  git config --local akapen.gistURL "$(git remote get-url origin)"
+  git config "branch.$branch.pushRemote" origin
+  git config "branch.$branch.syncCommitMsg" "Sync akapen rules"
+  printf '\n/*\n!/rules.toml\n' >> .git/info/exclude
+  cp -n rules.toml .git/akapen-base
+)
 ```
+
+以後は `~/.config/akapen/rules.toml` を編集します。
 
 #### スキルのインストールと使い方
 
@@ -246,6 +261,7 @@ npx skills add KuragariKurage/akapen -g --skill akapen-sync
 
 エージェントに「akapen のルールの自動同期を始めて」と伝えてください。
 「今すぐ同期して」「同期できている？」「競合を解消して同期を再開して」とも頼めます。
+Mac では[ログイン時に自動起動する設定](skills/akapen-sync/references/launchd.md)も選べます。
 
 ### プロジェクトごとのルールレベル
 

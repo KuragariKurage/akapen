@@ -26,7 +26,7 @@ URL は標準出力に出るので、ブラウザが開かなかったときは�
 ## 3. ルールファイルに足す
 
 ルールファイルは `$AKAPEN_RULES`、未設定なら `~/.config/akapen/rules.toml` にある。`akapen check` の出力にもパスが出る。
-シンボリックリンクの場合はリンクを残し、リンク先のファイルを編集する。
+git-sync で Gist と共有している場合も、ここに追加する。同期用の `rules-gist` は編集しない。
 候補 1 つにつき、エントリーを 1 つ足す。`level` は `akapen decisions` が返した値（`error` または `warn`）を転記する。`warn` の `suggestion` には、直す条件と元の文を残してよい条件を書く。
 `kind` が `"usage"` の候補は `[[usage]]` の最後に、それ以外は `[[word]]` の最後に足す。
 
