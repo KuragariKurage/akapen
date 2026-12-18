@@ -5,7 +5,6 @@ import pytest
 from support import REPO
 
 SKILLS = REPO / "skills"
-SKILL = SKILLS / "akapen-review/SKILL.md"
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
 
 
@@ -15,7 +14,7 @@ def frontmatter(text: str) -> dict[str, str]:
     return {key: value for key, value in pairs}
 
 
-@pytest.mark.parametrize("name", ["akapen-review", "akapen-polish"])
+@pytest.mark.parametrize("name", ["akapen-review", "akapen-polish", "akapen-sync"])
 def test_skill_frontmatter_names_the_skill_with_a_description(name: str) -> None:
     # Arrange
     text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
@@ -29,12 +28,14 @@ def test_skill_frontmatter_names_the_skill_with_a_description(name: str) -> None
     assert fields["description"].strip()
 
 
-def test_every_relative_link_in_the_skill_points_to_an_existing_file() -> None:
+@pytest.mark.parametrize("name", ["akapen-review", "akapen-sync"])
+def test_every_relative_link_in_the_skill_points_to_an_existing_file(name: str) -> None:
     # Arrange
-    text = SKILL.read_text(encoding="utf-8")
+    skill = SKILLS / name / "SKILL.md"
+    text = skill.read_text(encoding="utf-8")
 
     # Act
-    targets = [SKILL.parent / link for link in LINK.findall(text) if "://" not in link]
+    targets = [skill.parent / link for link in LINK.findall(text) if "://" not in link]
 
     # Assert
     assert targets
