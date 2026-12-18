@@ -369,6 +369,22 @@ def test_prompt_lists_every_template_word_even_without_session_history(
     assert len(words) == len(set(words))
 
 
+@pytest.mark.parametrize("io_encoding", ["utf-8", "ascii"])
+def test_prompt_prints_japanese_words_unescaped_regardless_of_locale(
+    tmp_path: Path, io_encoding: str
+) -> None:
+    # Arrange
+    rules = small_rules(tmp_path)
+
+    # Act
+    stdout = run_hook("prompt", "{}", rules, env={"PYTHONIOENCODING": io_encoding})
+
+    # Assert
+    assert "\\u" not in stdout
+    assert "関所" in stdout
+    assert "関所" in json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
+
+
 def test_stop_silently_records_the_word_and_prompt_includes_its_suggestion(
     session_rule: Path,
 ) -> None:
