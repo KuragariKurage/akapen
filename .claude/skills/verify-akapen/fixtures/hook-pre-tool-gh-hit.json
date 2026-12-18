@@ -1,0 +1,8 @@
+{
+  "session_id": "verify-session",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "gh pr create --title fix --body 'API の入り口を追加する。'"
+  }
+}
