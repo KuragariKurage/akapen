@@ -1,0 +1,5 @@
+{
+  "session_id": "verify-session",
+  "hook_event_name": "Stop",
+  "last_assistant_message": "API の入り口を追加する。"
+}

@@ -1,0 +1,9 @@
+{
+  "session_id": "verify-session",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "notes.md",
+    "content": "API の入り口を追加する。\n"
+  }
+}

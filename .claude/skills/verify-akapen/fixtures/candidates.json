@@ -1,0 +1,55 @@
+{
+  "candidates": [
+    {
+      "id": "c1",
+      "word": "項目群",
+      "origin": null,
+      "meaning": "設定ファイルに含まれる項目を指す。",
+      "suggestion": "項目、設定値",
+      "kind": "judged",
+      "lane": "preference",
+      "count": 3,
+      "examples": [
+        "項目群を確認する",
+        "項目群の一覧",
+        "項目群を更新した"
+      ],
+      "decision": null,
+      "status": "open"
+    },
+    {
+      "id": "c2",
+      "word": "受け皿",
+      "origin": null,
+      "meaning": "設定ファイルに含まれる項目を指す。",
+      "suggestion": "保存先、受信側",
+      "kind": "judged",
+      "lane": "preference",
+      "count": 3,
+      "examples": [
+        "受け皿を確認する",
+        "受け皿の一覧",
+        "受け皿を更新した"
+      ],
+      "decision": null,
+      "status": "open"
+    },
+    {
+      "id": "c3",
+      "word": "下ごしらえ",
+      "origin": null,
+      "meaning": "設定ファイルに含まれる項目を指す。",
+      "suggestion": "準備、前処理",
+      "kind": "judged",
+      "lane": "exploration",
+      "count": 3,
+      "examples": [
+        "下ごしらえを確認する",
+        "下ごしらえの一覧",
+        "下ごしらえを更新した"
+      ],
+      "decision": null,
+      "status": "open"
+    }
+  ]
+}

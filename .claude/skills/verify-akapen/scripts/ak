@@ -1,0 +1,35 @@
+#!/bin/sh
+# Run the checkout's akapen inside a run and record the step as evidence.
+# Usage: [AK_CWD=dir] ak <run-id> <akapen args...>   (piped stdin is forwarded)
+set -eu
+. "$(dirname "$0")/common.sh"
+
+id=${1:-}
+require_run "$id"
+shift
+. "$(run_dir "$id")/env.sh"
+
+step=$(next_step "$(printf '%s%s' "${1:-none}" "${2:+-$2}" | tr -c 'A-Za-z0-9_-' '_' | cut -c1-32)")
+cwd=${AK_CWD:-$AK_RUN/work}
+{
+    printf 'cwd: %s\n' "$cwd"
+    printf 'argv:\n'
+    for arg in "$@"; do printf '  %s\n' "$arg"; done
+} >"$step/command"
+if [ -p /dev/stdin ] || [ -f /dev/stdin ]; then
+    cat >"$step/stdin"
+else
+    : >"$step/stdin"
+fi
+
+cd "$cwd"
+set +e
+"$AK_PYTHON" -m akapen "$@" <"$step/stdin" >"$step/stdout" 2>"$step/stderr"
+code=$?
+set -e
+printf '%s\n' "$code" >"$step/exit"
+
+cat "$step/stdout"
+cat "$step/stderr" >&2
+printf '[ak] exit=%s evidence=%s\n' "$code" "$step" >&2
+exit "$code"
