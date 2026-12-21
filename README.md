@@ -375,6 +375,7 @@ akapen render --output <ルール文書のパス>
 
 ```sh
 uv sync
+lefthook install  # run gitleaks on staged changes before each commit
 uv run pytest
 uv run ruff check && uv run ruff format --check
 uv run ty check src/
