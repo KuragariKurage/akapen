@@ -259,6 +259,12 @@ button:disabled { cursor: default; opacity: .55; }
     if (Number.isFinite(d.count)) top.append(el("span", "count", "今週 " + d.count + " 回"));
     c.append(top);
     if (d.meaning) c.append(el("p", "meaning", d.meaning));
+    if (d.previous_decline) {
+      const { decided_at, meaning } = d.previous_decline;
+      const date = decided_at ? "（" + new Date(decided_at).toLocaleDateString("ja-JP") + "）" : "";
+      const detail = meaning ? "そのときの意味: " + meaning : "";
+      c.append(el("span", "origin", "前に見送った言葉です" + date + "。" + detail));
+    }
     if (d.origin) c.append(el("span", "origin", "元の英語: " + d.origin));
     if (d.suggestion) c.append(suggestionNode(d.suggestion, isUsage));
     (Array.isArray(d.examples) ? d.examples.slice(0, 2) : []).forEach(x => {

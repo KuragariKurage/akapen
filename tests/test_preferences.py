@@ -237,3 +237,35 @@ def test_scan_input_has_no_preferences(env: dict[str, str], tmp_path: Path) -> N
     assert result.returncode == 0, result.stderr
     assert "preferences" not in read_json(Path(result.stdout.strip()))
     assert not (tmp_path / "argv").exists()
+
+
+def test_a_word_adopted_after_a_decline_is_absent_from_declined_preferences() -> None:
+    # Arrange
+    adopted = {**choice(WORD, "flagged", "ban"), "decided_at": "2026-11-25T08:00:00Z"}
+    declined = {**choice(WORD, "judged", "keep"), "decided_at": "2026-11-24T08:00:00Z"}
+
+    # Act
+    preferences = build_preferences([], [adopted, declined])
+
+    # Assert
+    assert preferences["declined"] == []
+    assert preferences["complaints"] == [{"word": WORD, "meaning": MEANING}]
+
+
+def test_a_word_declined_twice_has_one_preference_with_the_latest_meaning() -> None:
+    # Arrange
+    latest_meaning = "選択できる設定値を指します。"
+    latest = {
+        **choice(WORD, "flagged", "keep"),
+        "decided_at": "2026-11-25T08:00:00Z",
+        "meaning": latest_meaning,
+    }
+    earlier = {**choice(WORD, "judged", "keep"), "decided_at": "2026-11-24T08:00:00Z"}
+
+    # Act
+    preferences = build_preferences([], [latest, earlier])
+
+    # Assert
+    assert preferences["declined"] == [
+        {"word": WORD, "meaning": latest_meaning, "kind": "flagged"}
+    ]
