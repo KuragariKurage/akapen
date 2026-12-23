@@ -186,6 +186,83 @@ akapen check
 akapen install --agent claude   # 使っているエージェントごとに
 ```
 
+### 複数の端末でルールを同期する
+
+[git-sync](https://github.com/simonthum/git-sync) と GitHub の Secret Gist を使う例です。
+語と書き方を含む `rules.toml` だけを共有し、`config.toml` は端末ごとに管理します。
+ここでは macOS または Linux で、既定の設定ディレクトリを使います。
+同じ端末のすべての worktree で 1 つのルールファイルを使います。
+プロジェクトごとの `.akapen/rules.toml` は同期の対象外です。
+
+#### 初回の設定
+
+各端末で Git、[GitHub CLI](https://cli.github.com/)、`python3` を使えるようにします。
+`gh auth login` で同じ GitHub アカウントにログインしてください。
+HTTPS を選んだ場合は、Git の認証にも GitHub CLI を使う設定にします。
+
+##### 1. ルールを保存している端末で Gist を作る
+
+[Secret Gist](https://docs.github.com/ja/get-started/writing-on-github/editing-and-sharing-content-with-gists/creating-gists) は URL を知る人なら読めます。
+例文やコメントに機密情報がないか確認してから、ルールを保存している端末で 1 回だけ実行します。
+
+```sh
+akapen check && gh gist create ~/.config/akapen/rules.toml
+```
+
+##### 2. 各端末で同じ Gist を参照する
+
+git-sync は専用のディレクトリ `rules-gist` で動かします。
+使用中のルールと同期用のコピーを分けておくと、競合しても手元のルールを使い続けられます。
+最初の端末も含めて、`GIST_URL` を作成時に表示された URL に置き換えて実行します。
+
+```sh
+git clone https://github.com/simonthum/git-sync.git ~/.local/share/git-sync
+mkdir -p ~/.config/akapen
+gh gist clone 'GIST_URL' ~/.config/akapen/rules-gist &&
+  git -C ~/.config/akapen/rules-gist ls-files
+```
+
+最後のコマンドで `rules.toml` だけが表示されることを確認します。
+すでに手元にルールがあるときは、次の 2 つのファイルを見比べます。
+
+- 手元の `~/.config/akapen/rules.toml`
+- Gist から取得した `~/.config/akapen/rules-gist/rules.toml`
+
+内容が異なる場合は、残したいルールをまとめて両方に同じ内容を保存します。
+シンボリックリンクは使いません。次のコマンドで送受信先と比較用のルールを記録します。
+
+```sh
+(
+  set -e
+  cd ~/.config/akapen/rules-gist
+  akapen check --rules rules.toml
+  if [ ! -e ../rules.toml ]; then
+    cp -n rules.toml ../rules.toml
+  fi
+  cmp rules.toml ../rules.toml
+  branch=$(git branch --show-current)
+  git config --local akapen.gistURL "$(git remote get-url origin)"
+  git config "branch.$branch.pushRemote" origin
+  git config "branch.$branch.syncCommitMsg" "Sync akapen rules"
+  printf '\n/*\n!/rules.toml\n' >> .git/info/exclude
+  cp -n rules.toml .git/akapen-base
+)
+```
+
+以後は `~/.config/akapen/rules.toml` を編集します。
+
+#### スキルのインストールと使い方
+
+初回の設定を終えたら、各端末に [akapen-sync](skills/akapen-sync/SKILL.md) をインストールします。
+
+```sh
+npx skills add KuragariKurage/akapen -g --skill akapen-sync
+```
+
+エージェントに「akapen のルールの自動同期を始めて」と伝えてください。
+「今すぐ同期して」「同期できている？」「競合を解消して同期を再開して」とも頼めます。
+Mac では[ログイン時に自動起動する設定](skills/akapen-sync/references/launchd.md)も選べます。
+
 ### プロジェクトごとのルールレベル
 
 プロジェクトでルールのレベルを変えるには、`.akapen/rules.toml` を作ります。
