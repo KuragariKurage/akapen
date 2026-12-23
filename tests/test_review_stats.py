@@ -82,6 +82,55 @@ def test_the_stats_route_serves_the_report_built_from_the_stored_file(
     assert path.read_bytes() == original
 
 
+def test_the_stats_route_serves_combined_numbers_with_no_unsplit_weeks(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    now = datetime.now(UTC)
+    monday = now.date() - timedelta(days=now.weekday())
+    split = (monday - timedelta(weeks=1)).isoformat()
+    legacy = (monday - timedelta(weeks=2)).isoformat()
+    agents = {
+        "claude": {"messages": 2, "characters": 480, "counts": {"旧称": 2}},
+        "codex": {"messages": 3, "characters": 320, "counts": {"旧称": 1}},
+    }
+    write_json(
+        reports_of(env) / STATS_FILE,
+        {
+            "weeks": {
+                legacy: {
+                    "messages": 1,
+                    "characters": 400,
+                    "counts": {"旧称": 1},
+                    "computed_at": now.isoformat(),
+                },
+                split: {
+                    "messages": 5,
+                    "characters": 800,
+                    "counts": {"旧称": 3},
+                    "agents": agents,
+                    "computed_at": now.isoformat(),
+                },
+            }
+        },
+    )
+
+    # Act
+    with review({**env, "TZ": "UTC"}) as (_, url):
+        status, _, body = request(url, "stats")
+
+    # Assert
+    assert status == 200
+    report = json.loads(body)
+    assert report["weeks"] == [
+        {"week": legacy, "partial": False, "messages": 1, "characters": 400},
+        {"week": split, "partial": False, "messages": 5, "characters": 800},
+    ]
+    assert report["rules"][0]["counts"] == [1, 3]
+    assert report["rules"][0]["rates"] == [25.0, 37.5]
+    assert report["unsplit_weeks"] == []
+
+
 def test_the_stats_route_carries_the_totals(env: dict[str, str]) -> None:
     # Arrange
     now = datetime.now().astimezone()
@@ -143,6 +192,7 @@ def test_the_stats_route_does_not_read_transcripts(env: dict[str, str]) -> None:
     assert json.loads(body) == {
         "weeks": [],
         "omitted_weeks": [],
+        "unsplit_weeks": [],
         "totals": [],
         "rules": [],
     }
@@ -165,6 +215,7 @@ def test_the_stats_route_serves_empty_lists_without_a_stored_file(
     assert json.loads(body) == {
         "weeks": [],
         "omitted_weeks": [],
+        "unsplit_weeks": [],
         "totals": [],
         "rules": [],
     }

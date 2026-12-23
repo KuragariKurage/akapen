@@ -122,7 +122,13 @@ class ReviewHandler(BaseHTTPRequestHandler):
 
     def stats_report(self) -> dict[str, Any]:
         from akapen.rules import load_rules
-        from akapen.stats import DEFAULT_WEEKS, build_report, local_time, read_stats
+        from akapen.stats import (
+            DEFAULT_WEEKS,
+            build_report,
+            empty_report,
+            local_time,
+            read_stats,
+        )
 
         try:
             return build_report(
@@ -132,7 +138,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 load_rules(),
             )
         except (OSError, OverflowError, ValueError):
-            return {"weeks": [], "omitted_weeks": [], "totals": [], "rules": []}
+            return empty_report()
 
     def do_GET(self) -> None:
         if self.path == self.server.route:

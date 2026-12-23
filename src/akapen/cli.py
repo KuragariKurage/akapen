@@ -8,7 +8,7 @@ from math import isfinite
 from pathlib import Path
 
 from akapen.paths import reports_dir, rules_path
-from akapen.transcripts import parse_time
+from akapen.transcripts import AGENT_SOURCES, parse_time
 
 HOOK_MODES = ("prompt", "pre-tool", "post-edit", "stop")
 DEFAULT_IDLE_TIMEOUT = 1800
@@ -87,6 +87,7 @@ def add_weekly_parsers(commands: argparse._SubParsersAction) -> None:
     evaluate.add_argument("--now", type=parse_time, help=argparse.SUPPRESS)
     stats = commands.add_parser("stats", help="report weekly rule matches")
     stats.add_argument("--weeks", type=positive_integer, metavar="N")
+    stats.add_argument("--agent", choices=AGENT_SOURCES)
     stats.add_argument("--json", action="store_true")
     stats.add_argument("--now", type=parse_time, help=argparse.SUPPRESS)
     commands.add_parser("notice")
@@ -214,7 +215,8 @@ def main(argv: list[str] | None = None) -> int:
         from akapen.stats import DEFAULT_WEEKS, local_time, stats_command
 
         now = args.now or local_time(datetime.now(UTC))
+        weeks = args.weeks or DEFAULT_WEEKS
         return stats_command(
-            reports_dir(), rules_path(), now, args.weeks or DEFAULT_WEEKS, args.json
+            reports_dir(), rules_path(), now, weeks, args.json, agent=args.agent
         )
     return weekly_command(args)

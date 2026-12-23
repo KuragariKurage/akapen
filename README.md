@@ -272,6 +272,13 @@ error      6.0     5.0     4.0  確かめる、確かめ
 
 `--weeks 4` を指定すると、今週を含む 4 週を集計します。`--json` を指定すると、週ごとの集計とルールごとの検出結果を JSON で出力します。`totals` は必須ルールと推奨ルールそれぞれの 1 万字あたりの検出件数です。
 
+`--agent claude` は Claude Code の返答に絞って表示します。
+`--agent codex` は Codex の返答に絞って表示します。
+文字数や検出件数、省略する週の基準も、指定したエージェントの返答から計算します。
+エージェント別の集計を保存する前の週は、会話ログがなく再集計できない場合に省略します。
+`unsplit_weeks` には、エージェント別の集計が保存されていない週が入ります。
+`--agent` を省略すると両方のエージェントを合算し、`unsplit_weeks` は空になります。
+
 ```json
 {
   "weeks": [
@@ -279,6 +286,7 @@ error      6.0     5.0     4.0  確かめる、確かめ
     {"week": "2026-11-30", "partial": true, "messages": 2, "characters": 1000}
   ],
   "omitted_weeks": ["2026-11-16"],
+  "unsplit_weeks": [],
   "totals": [
     {"level": "error", "rates": [15.0, 10.0]},
     {"level": "warn", "rates": [5.0, 0.0]}
@@ -349,7 +357,7 @@ akapen render --output <ルール文書のパス>
 | `akapen run [--since TIME]` | 会話ログを読み、Claude CLI で候補を判定して `candidates.json` を書く |
 | `akapen eval-judge --prompt FILE [--label NAME] [--run DIR ...] [--repeats N]` | 実際の Claude CLI を呼び出し、保存済みの実行データで判定プロンプトを評価する |
 | `akapen scan [--since TIME]` | 会話ログを集計して `input.json` に保存する |
-| `akapen stats [--weeks N] [--json]` | 日本語の返答を週ごとに集計し、ルールごとの検出件数の推移を出力する |
+| `akapen stats [--weeks N] [--agent claude\|codex] [--json]` | 日本語の返答を週ごとに集計し、ルールごとの検出件数の推移を出力する。エージェントを指定すると、そのエージェントの集計を表示する |
 | `akapen review [--path PATH] [--no-open] [--idle-timeout SECONDS]` | 候補を選ぶページを 127.0.0.1 で開く |
 | `akapen decisions [--path PATH]` | 必須または推奨を選んだ未反映の候補とレベルを JSON で出力する |
 | `akapen mark-applied [--path PATH] ID...` | 候補を反映済みにする |

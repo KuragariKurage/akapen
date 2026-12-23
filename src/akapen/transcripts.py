@@ -14,6 +14,7 @@ from akapen.paths import claude_projects, codex_sessions
 from akapen.rules import label_words, load_rules
 
 JUDGE_MARKER = "<!-- ja-words-judge -->"
+AGENT_SOURCES = ("claude", "codex")
 SAMPLE_LIMIT = 120_000
 FLAG_LIMIT = 1_500
 FLAG_TEXT_LIMIT = 400
@@ -247,11 +248,11 @@ def transcript_paths() -> Iterator[tuple[str, Path]]:
                 yield source, path
 
 
-def assistant_replies(since: datetime, now: datetime) -> Iterator[Message]:
+def assistant_replies(since: datetime, now: datetime) -> Iterator[tuple[str, Message]]:
     for source, path in transcript_paths():
         for message in eligible_messages(path, source):
             if message.role == "assistant" and since <= message.when <= now:
-                yield message
+                yield source, message
 
 
 def scan_transcripts(since: datetime, now: datetime) -> dict[str, Any]:
