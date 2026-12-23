@@ -11,15 +11,18 @@ from support import (
     blocks,
     claude,
     codex,
+    invoke,
     isolated_env,
     read_json,
     reports_of,
+    write_json,
     write_transcript,
 )
 
 from akapen.rules import RuleSet, load_rules
 from akapen.stats import (
     STATS_FILE,
+    build_report,
     count_weeks,
     local_time,
     range_start,
@@ -96,12 +99,18 @@ def test_replies_in_two_weeks_give_two_buckets_keyed_by_their_mondays(
             "messages": 1,
             "characters": 5,
             "counts": {"旧称": 1},
+            "agents": {
+                "claude": {"messages": 1, "characters": 5, "counts": {"旧称": 1}}
+            },
             "computed_at": NOW,
         },
         "2026-11-23": {
             "messages": 2,
             "characters": 8,
             "counts": {"旧称": 0},
+            "agents": {
+                "claude": {"messages": 2, "characters": 8, "counts": {"旧称": 0}}
+            },
             "computed_at": NOW,
         },
     }
@@ -210,6 +219,7 @@ def test_non_japanese_user_and_sidechain_messages_are_not_counted(
         "messages": 1,
         "characters": 5,
         "counts": {"旧称": 0},
+        "agents": {"claude": {"messages": 1, "characters": 5, "counts": {"旧称": 0}}},
         "computed_at": NOW,
     }
 
@@ -231,6 +241,7 @@ def test_a_codex_final_answer_is_counted(env: dict[str, str]) -> None:
         "messages": 1,
         "characters": 5,
         "counts": {"旧称": 1},
+        "agents": {"codex": {"messages": 1, "characters": 5, "counts": {"旧称": 1}}},
         "computed_at": NOW,
     }
 
@@ -286,6 +297,9 @@ def test_replies_outside_the_range_or_after_now_are_not_counted(
             "messages": 2,
             "characters": 10,
             "counts": {"旧称": 0},
+            "agents": {
+                "claude": {"messages": 2, "characters": 10, "counts": {"旧称": 0}}
+            },
             "computed_at": NOW,
         }
     }
@@ -310,6 +324,13 @@ def test_the_first_update_creates_the_stored_file(env: dict[str, str]) -> None:
                     "messages": 1,
                     "characters": 5,
                     "counts": {"旧称": 1},
+                    "agents": {
+                        "claude": {
+                            "messages": 1,
+                            "characters": 5,
+                            "counts": {"旧称": 1},
+                        }
+                    },
                     "computed_at": NOW,
                 }
             }
@@ -336,6 +357,13 @@ def test_a_recount_with_as_many_messages_replaces_the_bucket_and_counts_a_new_ru
         "messages": 1,
         "characters": 8,
         "counts": {"旧称": 1, "長い説明": 1},
+        "agents": {
+            "claude": {
+                "messages": 1,
+                "characters": 8,
+                "counts": {"旧称": 1, "長い説明": 1},
+            }
+        },
         "computed_at": later.isoformat(),
     }
 
@@ -403,6 +431,7 @@ def test_a_broken_transcript_line_is_skipped_and_other_replies_are_counted(
         "messages": 2,
         "characters": 10,
         "counts": {"旧称": 1},
+        "agents": {"claude": {"messages": 2, "characters": 10, "counts": {"旧称": 1}}},
         "computed_at": NOW,
     }
 
@@ -421,3 +450,201 @@ def test_a_week_without_japanese_replies_gets_no_bucket(env: dict[str, str]) -> 
 
     # Assert
     assert weeks.keys() == {"2026-11-23"}
+
+
+def test_replies_from_both_agents_are_stored_with_their_combined_sums(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    rules = rules_for(env)
+    reports = reports_of(env)
+    write_transcript(
+        claude_path(env),
+        claude("assistant", blocks("旧称です。")),
+        claude("assistant", blocks("はい。")),
+    )
+    write_transcript(
+        Path(env[CODEX]) / "2026/11/chat.jsonl",
+        codex("assistant", "旧称を使います。", "final_answer"),
+    )
+
+    # Act
+    update_stats(reports, CLOCK, 1, rules)
+
+    # Assert
+    assert read_json(reports / STATS_FILE) == {
+        "weeks": {
+            "2026-11-23": {
+                "messages": 3,
+                "characters": 16,
+                "counts": {"旧称": 2},
+                "agents": {
+                    "claude": {"messages": 2, "characters": 8, "counts": {"旧称": 1}},
+                    "codex": {"messages": 1, "characters": 8, "counts": {"旧称": 1}},
+                },
+                "computed_at": NOW,
+            }
+        }
+    }
+
+
+def test_a_week_with_counted_replies_from_one_agent_stores_only_that_agent(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    rules = rules_for(env)
+    reports = reports_of(env)
+    write_transcript(claude_path(env), claude("assistant", blocks("旧称です。")))
+    write_transcript(
+        Path(env[CODEX]) / "2026/11/chat.jsonl",
+        codex("assistant", "The name has changed.", "final_answer"),
+    )
+
+    # Act
+    update_stats(reports, CLOCK, 1, rules)
+
+    # Assert
+    assert read_json(reports / STATS_FILE)["weeks"]["2026-11-23"]["agents"] == {
+        "claude": {"messages": 1, "characters": 5, "counts": {"旧称": 1}}
+    }
+
+
+def test_a_rule_that_matches_only_the_other_agent_has_a_zero_count(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    rules = rules_for(env, WORD_RULE + WARN_RULE)
+    reports = reports_of(env)
+    write_transcript(claude_path(env), claude("assistant", blocks("旧称です。")))
+    write_transcript(
+        Path(env[CODEX]) / "2026/11/chat.jsonl",
+        codex("assistant", "説明します。", "final_answer"),
+    )
+
+    # Act
+    update_stats(reports, CLOCK, 1, rules)
+
+    # Assert
+    agents = read_json(reports / STATS_FILE)["weeks"]["2026-11-23"]["agents"]
+    assert agents["claude"]["counts"] == {"旧称": 1, "長い説明": 0}
+    assert agents["codex"]["counts"] == {"旧称": 0, "長い説明": 1}
+
+
+def legacy_week(messages: int) -> dict[str, object]:
+    return {
+        "messages": messages,
+        "characters": 100,
+        "counts": {"旧称": 2},
+        "computed_at": "2026-11-25T17:00:00+09:00",
+    }
+
+
+def test_a_stored_week_without_agents_is_read_and_keeps_its_combined_report(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    rules = rules_for(env)
+    reports = reports_of(env)
+    stored = {"weeks": {"2026-11-23": legacy_week(3)}}
+    write_json(reports / STATS_FILE, stored)
+
+    # Act
+    loaded = read_stats(reports)
+    report = build_report(loaded, CLOCK, 1, rules)
+
+    # Assert
+    assert loaded == stored
+    assert report == {
+        "weeks": [
+            {"week": "2026-11-23", "partial": True, "messages": 3, "characters": 100}
+        ],
+        "omitted_weeks": [],
+        "unsplit_weeks": [],
+        "totals": [
+            {"level": "error", "rates": [200.0]},
+            {"level": "warn", "rates": [0.0]},
+        ],
+        "rules": [
+            {
+                "label": "旧称",
+                "kind": "word",
+                "level": "error",
+                "counts": [2],
+                "rates": [200.0],
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    "agents",
+    [
+        pytest.param([], id="agents-is-not-an-object"),
+        pytest.param({"claude": []}, id="entry-is-not-an-object"),
+        pytest.param(
+            {"claude": {"messages": 1, "characters": 5, "counts": {"旧称": -1}}},
+            id="negative-rule-count",
+        ),
+    ],
+)
+def test_stats_rejects_a_broken_agents_bucket_and_leaves_the_file_unchanged(
+    env: dict[str, str],
+    agents: object,
+) -> None:
+    # Arrange
+    rules_for(env)
+    path = reports_of(env) / STATS_FILE
+    write_json(path, {"weeks": {"2026-11-23": {**legacy_week(1), "agents": agents}}})
+    original = path.read_bytes()
+    write_transcript(claude_path(env), claude("assistant", blocks("旧称です。")))
+
+    # Act
+    result = invoke(env, "stats", "--now", NOW)
+
+    # Assert
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert (
+        result.stderr
+        == f"akapen stats: {path}: invalid statistics for week 2026-11-23\n"
+    )
+    assert path.read_bytes() == original
+
+
+def test_a_recount_with_as_many_replies_replaces_a_legacy_bucket_with_agents(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    rules = rules_for(env)
+    reports = reports_of(env)
+    write_json(reports / STATS_FILE, {"weeks": {"2026-11-23": legacy_week(1)}})
+    write_transcript(claude_path(env), claude("assistant", blocks("名称です。")))
+
+    # Act
+    update_stats(reports, CLOCK, 1, rules)
+
+    # Assert
+    assert read_json(reports / STATS_FILE)["weeks"]["2026-11-23"] == {
+        "messages": 1,
+        "characters": 5,
+        "counts": {"旧称": 0},
+        "agents": {"claude": {"messages": 1, "characters": 5, "counts": {"旧称": 0}}},
+        "computed_at": NOW,
+    }
+
+
+def test_a_recount_with_fewer_replies_keeps_a_legacy_bucket_without_agents(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    rules = rules_for(env)
+    reports = reports_of(env)
+    stored = {"weeks": {"2026-11-23": legacy_week(2)}}
+    write_json(reports / STATS_FILE, stored)
+    write_transcript(claude_path(env), claude("assistant", blocks("名称です。")))
+
+    # Act
+    update_stats(reports, CLOCK, 1, rules)
+
+    # Assert
+    assert read_json(reports / STATS_FILE) == stored

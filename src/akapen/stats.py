@@ -7,13 +7,13 @@ import sys
 from collections.abc import Iterable
 from datetime import datetime, time, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from akapen.matching import detecting, find_hits
 from akapen.reports import read_object, report_lock, write_json
 from akapen.rules import Rule, RuleSet, load_rules
-from akapen.transcripts import assistant_replies, japanese_prose
+from akapen.transcripts import AGENT_SOURCES, assistant_replies, japanese_prose
 
 STATS_FILE = "stats.json"
 DEFAULT_WEEKS = 8
@@ -24,6 +24,12 @@ RATE_SCALE = 10_000
 SPARSE_WEEK_DIVISOR = 10
 TEXT_COLUMN_WIDTH = 7
 EMPTY_MESSAGE = "集計できる返答がありません"
+
+
+class ReplyCounts(TypedDict):
+    messages: int
+    characters: int
+    counts: dict[str, int]
 
 
 def local_time(when: datetime) -> datetime:
@@ -56,42 +62,70 @@ def range_start(now: datetime, weeks: int) -> datetime:
 def count_weeks(
     since: datetime, now: datetime, rule_set: RuleSet
 ) -> dict[str, dict[str, Any]]:
-    weeks: dict[str, dict[str, Any]] = {}
+    weeks: dict[str, dict[str, ReplyCounts]] = {}
     word_rules = detecting(rule_set.words)
     usage_rules = detecting(rule_set.usages)
     zeros = dict.fromkeys((rule.label for rule in (*word_rules, *usage_rules)), 0)
-    computed_at = now.isoformat()
-    for reply in assistant_replies(since, now):
+    for source, reply in assistant_replies(since, now):
         if not (prose := japanese_prose(reply.text)):
             continue
-        week = week_of(reply.when, now)
-        if week not in weeks:
-            weeks[week] = {
-                "messages": 0,
-                "characters": 0,
-                "counts": zeros.copy(),
-                "computed_at": computed_at,
-            }
-        bucket = weeks[week]
-        bucket["messages"] += 1
-        bucket["characters"] += len(WHITESPACE.sub("", prose))
+        agents = weeks.setdefault(week_of(reply.when, now), {})
+        if source not in agents:
+            agents[source] = {"messages": 0, "characters": 0, "counts": zeros.copy()}
+        numbers = agents[source]
+        numbers["messages"] += 1
+        numbers["characters"] += len(WHITESPACE.sub("", prose))
         for hit in find_hits(reply.text, rules=word_rules, usage_rules=usage_rules):
-            bucket["counts"][hit.label] += 1
-    return weeks
+            numbers["counts"][hit.label] += 1
+    computed_at = now.isoformat()
+    return {
+        week: weekly_bucket(agents, zeros, computed_at)
+        for week, agents in weeks.items()
+    }
+
+
+def weekly_bucket(
+    agents: dict[str, ReplyCounts], rule_labels: Iterable[str], computed_at: str
+) -> dict[str, Any]:
+    return {
+        "messages": sum(numbers["messages"] for numbers in agents.values()),
+        "characters": sum(numbers["characters"] for numbers in agents.values()),
+        "counts": {
+            label: sum(numbers["counts"][label] for numbers in agents.values())
+            for label in rule_labels
+        },
+        "agents": agents,
+        "computed_at": computed_at,
+    }
 
 
 def is_count(value: object) -> bool:
     return type(value) is int and value >= 0
 
 
-def is_bucket(bucket: object) -> bool:
+def is_reply_counts(bucket: object) -> bool:
     return (
         isinstance(bucket, dict)
         and is_count(bucket.get("messages"))
         and is_count(bucket.get("characters"))
-        and isinstance(bucket.get("computed_at"), str)
         and isinstance(counts := bucket.get("counts"), dict)
         and all(is_count(count) for count in counts.values())
+    )
+
+
+def is_agents(agents: object) -> bool:
+    return isinstance(agents, dict) and all(
+        source in AGENT_SOURCES and is_reply_counts(numbers)
+        for source, numbers in agents.items()
+    )
+
+
+def is_bucket(bucket: object) -> bool:
+    return (
+        isinstance(bucket, dict)
+        and is_reply_counts(bucket)
+        and isinstance(bucket.get("computed_at"), str)
+        and ("agents" not in bucket or is_agents(bucket["agents"]))
     )
 
 
@@ -181,28 +215,60 @@ def level_totals(
     ]
 
 
-def build_report(
-    stored: dict[str, Any], now: datetime, weeks: int, rule_set: RuleSet
-) -> dict[str, Any]:
-    start = range_start(now, weeks).date().isoformat()
-    current = week_of(now, now)
-    in_range = [
-        (week, bucket)
-        for week, bucket in sorted(stored["weeks"].items())
-        if start <= week <= current
-    ]
-    if not in_range:
-        return {"weeks": [], "omitted_weeks": [], "totals": [], "rules": []}
+def report_weeks(
+    buckets: dict[str, dict[str, Any]], start: str, current: str, agent: str | None
+) -> tuple[list[tuple[str, dict[str, Any]]], list[str]]:
+    selected = []
+    unsplit = []
+    for week, bucket in sorted(buckets.items()):
+        if not start <= week <= current:
+            continue
+        if agent is None:
+            selected.append((week, bucket))
+        elif "agents" not in bucket:
+            unsplit.append(week)
+        elif agent in bucket["agents"]:
+            selected.append((week, bucket["agents"][agent]))
+    return selected, unsplit
+
+
+def empty_report(unsplit_weeks: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "weeks": [],
+        "omitted_weeks": [],
+        "unsplit_weeks": unsplit_weeks or [],
+        "totals": [],
+        "rules": [],
+    }
+
+
+def sparse_weeks(buckets: list[tuple[str, dict[str, Any]]], current: str) -> set[str]:
     largest_complete = max(
-        (bucket["characters"] for week, bucket in in_range if week != current),
+        (bucket["characters"] for week, bucket in buckets if week != current),
         default=0,
     )
-    omitted = {
+    return {
         week
-        for week, bucket in in_range
+        for week, bucket in buckets
         if week != current
         and bucket["characters"] * SPARSE_WEEK_DIVISOR < largest_complete
     }
+
+
+def build_report(
+    stored: dict[str, Any],
+    now: datetime,
+    weeks: int,
+    rule_set: RuleSet,
+    *,
+    agent: str | None = None,
+) -> dict[str, Any]:
+    start = range_start(now, weeks).date().isoformat()
+    current = week_of(now, now)
+    in_range, unsplit = report_weeks(stored["weeks"], start, current, agent)
+    if not in_range:
+        return empty_report(unsplit)
+    omitted = sparse_weeks(in_range, current)
     listed = [(week, bucket) for week, bucket in in_range if week not in omitted]
     columns = [
         {
@@ -227,6 +293,7 @@ def build_report(
     return {
         "weeks": columns,
         "omitted_weeks": sorted(omitted),
+        "unsplit_weeks": unsplit,
         "totals": level_totals(rows, buckets),
         "rules": rows,
     }
@@ -236,10 +303,8 @@ def text_columns(values: Iterable[object]) -> str:
     return "".join(f" {str(value):>{TEXT_COLUMN_WIDTH}}" for value in values)
 
 
-def format_report(report: dict[str, Any]) -> str:
+def format_week_rows(report: dict[str, Any]) -> list[str]:
     weeks = report["weeks"]
-    if not weeks:
-        return EMPTY_MESSAGE
     dates = [week["week"][5:] + ("*" if week["partial"] else "") for week in weeks]
     lines = [
         "週    " + text_columns(dates),
@@ -256,23 +321,41 @@ def format_report(report: dict[str, Any]) -> str:
             unmatched.append(rule["label"])
     if unmatched:
         lines.append(f"検出なし {len(unmatched)} 件: {'、'.join(unmatched)}")
+    return lines
+
+
+def format_report(report: dict[str, Any], *, agent: str | None = None) -> str:
+    weeks = report["weeks"]
+    lines = [f"エージェント: {agent}"] if agent is not None else []
+    lines.extend(format_week_rows(report) if weeks else [EMPTY_MESSAGE])
     if omitted := report["omitted_weeks"]:
         dates = "、".join(week[5:] for week in omitted)
         lines.append(f"返答の少ない週 {len(omitted)} 件を省略: {dates}")
+    if unsplit := report["unsplit_weeks"]:
+        dates = "、".join(week[5:] for week in unsplit)
+        lines.append(f"エージェント別の集計がない週 {len(unsplit)} 件を省略: {dates}")
     if any(week["partial"] for week in weeks):
         lines.append("* は集計中の週")
     return "\n".join(lines)
 
 
 def stats_command(
-    reports: Path, rules: Path, now: datetime, weeks: int, as_json: bool
+    reports: Path,
+    rules: Path,
+    now: datetime,
+    weeks: int,
+    as_json: bool,
+    *,
+    agent: str | None = None,
 ) -> int:
     try:
         rule_set = load_rules(rules)
         stored = update_stats(reports, now, weeks, rule_set)
-        report = build_report(stored, now, weeks, rule_set)
+        report = build_report(stored, now, weeks, rule_set, agent=agent)
         print(
-            json.dumps(report, ensure_ascii=False) if as_json else format_report(report)
+            json.dumps(report, ensure_ascii=False)
+            if as_json
+            else format_report(report, agent=agent)
         )
     except (OSError, OverflowError, ValueError) as error:
         print(f"akapen stats: {error}", file=sys.stderr)

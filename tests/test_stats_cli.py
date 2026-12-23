@@ -12,6 +12,7 @@ from support import (
     blocks,
     candidate,
     claude,
+    codex,
     fake_cli,
     invoke,
     isolated_env,
@@ -88,6 +89,7 @@ def test_stats_json_lists_weeks_oldest_first_and_marks_the_current_week_partial(
             {"week": "2026-11-23", "partial": True, "messages": 1, "characters": 5},
         ],
         "omitted_weeks": [],
+        "unsplit_weeks": [],
         "totals": [
             {"level": "error", "rates": [1250.0, 0.0]},
             {"level": "warn", "rates": [0.0, 0.0]},
@@ -187,6 +189,7 @@ def test_totals_are_empty_without_weeks(env: dict[str, str]) -> None:
     assert json.loads(result.stdout) == {
         "weeks": [],
         "omitted_weeks": [],
+        "unsplit_weeks": [],
         "totals": [],
         "rules": [],
     }
@@ -202,7 +205,13 @@ def test_stats_json_carries_the_totals(env: dict[str, str]) -> None:
     # Assert
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
-    assert list(report) == ["weeks", "omitted_weeks", "totals", "rules"]
+    assert list(report) == [
+        "weeks",
+        "omitted_weeks",
+        "unsplit_weeks",
+        "totals",
+        "rules",
+    ]
     assert report["totals"] == [
         {"level": "error", "rates": [2000.0]},
         {"level": "warn", "rates": [0.0]},
@@ -434,6 +443,9 @@ def test_run_updates_the_stored_file(env: dict[str, str], tmp_path: Path) -> Non
                 "messages": 1,
                 "characters": 5,
                 "counts": {"旧称": 1},
+                "agents": {
+                    "claude": {"messages": 1, "characters": 5, "counts": {"旧称": 1}}
+                },
                 "computed_at": NOW,
             }
         }
@@ -762,5 +774,284 @@ def test_the_stored_file_keeps_a_left_out_week(env: dict[str, str]) -> None:
         "messages": 1,
         "characters": 5,
         "counts": {"旧称": 1},
+        "agents": {"claude": {"messages": 1, "characters": 5, "counts": {"旧称": 1}}},
         "computed_at": NOW,
     }
+
+
+@pytest.fixture
+def mixed_replies(env: dict[str, str]) -> dict[str, str]:
+    write_word_rules(env, "旧称", warnings=("案内",))
+    write_transcript(
+        reply_path(env),
+        claude("assistant", blocks("旧称です。")),
+        claude("assistant", blocks("名称です。")),
+    )
+    write_transcript(
+        Path(env[CODEX]) / "2026/11/chat.jsonl",
+        codex("assistant", "案内します。", "final_answer"),
+    )
+    return env
+
+
+def test_stats_json_for_claude_uses_only_claude_replies_with_both_agents_present(
+    mixed_replies: dict[str, str],
+) -> None:
+    # Arrange
+    env = mixed_replies
+
+    # Act
+    result = stats(env, "--agent", "claude", "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["weeks"] == [
+        {"week": "2026-11-23", "partial": True, "messages": 2, "characters": 10}
+    ]
+    assert [(row["label"], row["counts"], row["rates"]) for row in report["rules"]] == [
+        ("旧称", [1], [1000.0]),
+        ("案内", [0], [0.0]),
+    ]
+    assert report["totals"] == [
+        {"level": "error", "rates": [1000.0]},
+        {"level": "warn", "rates": [0.0]},
+    ]
+    persisted = read_json(stats_path(env))["weeks"]["2026-11-23"]
+    assert persisted["messages"] == 3
+    assert persisted["counts"] == {"旧称": 1, "案内": 1}
+
+
+def test_stats_json_for_codex_uses_only_codex_replies_with_both_agents_present(
+    mixed_replies: dict[str, str],
+) -> None:
+    # Arrange
+    env = mixed_replies
+
+    # Act
+    result = stats(env, "--agent", "codex", "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["weeks"] == [
+        {"week": "2026-11-23", "partial": True, "messages": 1, "characters": 6}
+    ]
+    assert [(row["label"], row["counts"], row["rates"]) for row in report["rules"]] == [
+        ("案内", [1], [1666.7]),
+        ("旧称", [0], [0.0]),
+    ]
+    assert report["totals"] == [
+        {"level": "error", "rates": [0.0]},
+        {"level": "warn", "rates": [1666.7]},
+    ]
+
+
+def split_bucket(claude_chars: int = 0, codex_chars: int = 0) -> dict[str, object]:
+    agents = {
+        agent: {"messages": 1, "characters": characters, "counts": {"旧称": 1}}
+        for agent, characters in (("claude", claude_chars), ("codex", codex_chars))
+        if characters
+    }
+    return {
+        "messages": len(agents),
+        "characters": claude_chars + codex_chars,
+        "counts": {"旧称": len(agents)},
+        "agents": agents,
+        "computed_at": NOW,
+    }
+
+
+def test_a_week_without_the_selected_agents_replies_is_neither_listed_nor_unsplit(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    write_json(
+        stats_path(env),
+        {"weeks": {"2026-11-16": split_bucket(codex_chars=1000)}},
+    )
+    write_transcript(reply_path(env), claude("assistant", blocks("旧称です。")))
+
+    # Act
+    result = stats(env, "--agent", "claude", "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert [week["week"] for week in report["weeks"]] == ["2026-11-23"]
+    assert report["unsplit_weeks"] == []
+
+
+def test_an_agent_report_names_legacy_weeks_oldest_first_without_listing_them(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    write_json(
+        stats_path(env),
+        {
+            "weeks": {
+                "2026-11-16": bucket({"旧称": 1}),
+                "2026-09-28": bucket({"旧称": 1}),
+                "2026-11-09": bucket({"旧称": 1}),
+                "2026-11-23": split_bucket(claude_chars=500),
+            }
+        },
+    )
+
+    # Act
+    result = stats(env, "--agent", "claude", "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert [week["week"] for week in report["weeks"]] == ["2026-11-23"]
+    assert report["unsplit_weeks"] == ["2026-11-09", "2026-11-16"]
+    assert report["omitted_weeks"] == []
+
+
+def test_a_week_sparse_only_for_the_selected_agent_is_omitted(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    write_json(
+        stats_path(env),
+        {
+            "weeks": {
+                "2026-11-09": split_bucket(claude_chars=99, codex_chars=901),
+                "2026-11-16": split_bucket(claude_chars=1000),
+            }
+        },
+    )
+
+    # Act
+    selected = stats(env, "--agent", "claude", "--json")
+    combined = stats(env, "--json")
+
+    # Assert
+    assert selected.returncode == 0, selected.stderr
+    assert combined.returncode == 0, combined.stderr
+    report = json.loads(selected.stdout)
+    assert report["omitted_weeks"] == ["2026-11-09"]
+    assert [week["week"] for week in report["weeks"]] == ["2026-11-16"]
+    assert json.loads(combined.stdout)["omitted_weeks"] == []
+
+
+def test_stats_json_without_agent_lists_a_legacy_week_with_no_unsplit_weeks(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    write_json(stats_path(env), {"weeks": {"2026-11-16": bucket({"旧称": 2})}})
+
+    # Act
+    result = stats(env, "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["weeks"] == [
+        {"week": "2026-11-16", "partial": False, "messages": 3, "characters": 1000}
+    ]
+    assert report["unsplit_weeks"] == []
+
+
+def test_agent_text_starts_with_the_agent_and_names_unsplit_weeks_before_the_partial_note(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    write_json(
+        stats_path(env),
+        {
+            "weeks": {
+                "2026-11-02": split_bucket(claude_chars=50),
+                "2026-11-09": bucket({"旧称": 1}),
+                "2026-11-16": split_bucket(claude_chars=1000),
+                "2026-11-23": split_bucket(claude_chars=500),
+            }
+        },
+    )
+
+    # Act
+    result = stats(env, "--agent", "claude")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        "エージェント: claude\n"
+        "週       11-16  11-23*\n"
+        "返答         1       1\n"
+        "文字数    1000     500\n"
+        "1 万字あたりの検出件数\n"
+        "error     10.0    20.0  旧称\n"
+        "返答の少ない週 1 件を省略: 11-02\n"
+        "エージェント別の集計がない週 1 件を省略: 11-09\n"
+        "* は集計中の週\n"
+    )
+
+
+def test_text_without_agent_has_no_agent_or_unsplit_line_with_legacy_weeks(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    write_json(stats_path(env), {"weeks": {"2026-11-16": bucket({"旧称": 1})}})
+
+    # Act
+    result = stats(env)
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        "週       11-16\n"
+        "返答         3\n"
+        "文字数    1000\n"
+        "1 万字あたりの検出件数\n"
+        "error     10.0  旧称\n"
+    )
+
+
+def test_agent_text_with_only_unsplit_weeks_names_them_and_exits_zero(
+    env: dict[str, str],
+) -> None:
+    # Arrange
+    write_json(
+        stats_path(env),
+        {
+            "weeks": {
+                "2026-11-16": bucket({"旧称": 1}),
+                "2026-11-09": bucket({"旧称": 1}),
+            }
+        },
+    )
+
+    # Act
+    result = stats(env, "--agent", "codex")
+    json_result = stats(env, "--agent", "codex", "--json")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        "エージェント: codex\n"
+        "集計できる返答がありません\n"
+        "エージェント別の集計がない週 2 件を省略: 11-09、11-16\n"
+    )
+    assert json_result.returncode == 0, json_result.stderr
+    assert json.loads(json_result.stdout) == {
+        "weeks": [],
+        "omitted_weeks": [],
+        "unsplit_weeks": ["2026-11-09", "2026-11-16"],
+        "totals": [],
+        "rules": [],
+    }
+
+
+def test_stats_rejects_an_unknown_agent_with_a_usage_error(env: dict[str, str]) -> None:
+    # Arrange
+    options = ("--agent", "other")
+
+    # Act
+    result = stats(env, *options)
+
+    # Assert
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr.startswith("usage: akapen stats ")
+    assert "argument --agent: invalid choice: 'other'" in result.stderr
