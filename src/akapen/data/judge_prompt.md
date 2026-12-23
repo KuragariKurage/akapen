@@ -27,10 +27,10 @@ shape:
 ```
 
 - **Flagged:** Return one candidate per word the user complained about in
-  `flags`. Use the user's quoted word when available. Use the flag's
-  `context` for examples and count how many times the exact word occurs in
-  `sample`, including zero. Skip flags that do not identify a word. Set `lane`
-  to null.
+  `flags`. Use the user's quoted word exactly as written, preserving its
+  inflection. Use the flag's `context` for examples and count how many times
+  the exact word occurs in `sample`, including zero. Skip flags that do not
+  identify a word. Set `lane` to null.
 - **Judged:** Find words in `sample` that a Japanese engineer
   would struggle to understand on first read. Look for literal translations
   of English technical terms, such as `版` for version, `写し` for copy,
@@ -39,9 +39,11 @@ shape:
   of a concrete component. Exclude established terms in Japanese specifications
   such as `依存性の注入` and `キャッシュ`, proper nouns, and identifiers. Prefer
   words that occur at least three times and order judged candidates by
-  descending frequency within each lane.
-- Exclude every word in `banned` or `kept`. If a word qualifies for both groups, use
-  `flagged`.
+  descending frequency within each lane. Write verbs in dictionary form, such
+  as `走らせる`, never as a bare stem.
+- Exclude every word in `banned`. Return a word in `kept` only as `flagged`
+  and only when a flag complains about that word. If a word qualifies as both
+  `flagged` and `judged`, use `flagged`.
 - Suggest established Japanese loanwords or familiar kanji terms. Avoid raw
   English in `suggestion`. Use JSON null for `origin` if no English term applies.
 - Copy at most two examples per item directly from the input, each at most

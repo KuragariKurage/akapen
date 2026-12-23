@@ -9,7 +9,12 @@ from typing import Any
 
 from akapen.judge import run_judge
 from akapen.paths import reports_dir
-from akapen.preferences import build_preferences
+from akapen.preferences import (
+    build_preferences,
+    decision_order,
+    decision_time,
+    valid_example_text,
+)
 from akapen.reports import (
     STATE_FILE,
     atomic_write,
@@ -115,7 +120,7 @@ def judge_scan(
     use_local_zone: bool,
 ) -> int:
     kept = list(kept_candidates(reports))
-    data = {
+    judge_input = {
         **data,
         **kept_lists(kept),
         "preferences": build_preferences(
@@ -124,24 +129,23 @@ def judge_scan(
         ),
     }
     input_path = directory / "input.json"
-    write_json(input_path, data)
+    write_json(input_path, judge_input)
     update_run_stats(reports, now, use_local_zone=use_local_zone)
     last_error_path = reports / "last_error.json"
-    candidates, error = run_judge(input_path, data, reports)
+    candidates, error = run_judge(input_path, judge_input, reports)
     if candidates is None:
         log = directory / "error.log"
         atomic_write(log, error)
         write_json(last_error_path, {"path": str(log), "at": now.isoformat()})
         return 1
 
-    kept_ids = {item["id"] for item in kept}
     path = directory / "candidates.json"
     write_json(
         path,
         {
             "period": data["period"],
             "created_at": now.isoformat(),
-            "candidates": [item for item in candidates if item["id"] not in kept_ids],
+            "candidates": drop_declined(candidates, kept, data["flags"]),
         },
     )
     write_json(reports / "latest.json", {"path": str(path)})
@@ -149,6 +153,39 @@ def judge_scan(
     last_error_path.unlink(missing_ok=True)
     print(path)
     return 0
+
+
+def drop_declined(
+    candidates: list[dict[str, Any]],
+    kept: list[dict[str, Any]],
+    flags: list[dict[str, str]],
+) -> list[dict[str, Any]]:
+    latest = {item["id"]: item for item in sorted(kept, key=decision_order)}
+    complaints = [(parse_time(flag["ts"]), flag["text"]) for flag in flags]
+    published: list[dict[str, Any]] = []
+    for item in candidates:
+        decline = latest.get(item["id"])
+        if decline is None:
+            published.append(item)
+            continue
+        if item["kind"] != "flagged":
+            continue
+        decided_at = decision_time(decline)
+        if any(
+            (decided_at is None or when > decided_at) and item["word"] in text
+            for when, text in complaints
+        ):
+            meaning = decline.get("meaning")
+            published.append(
+                {
+                    **item,
+                    "previous_decline": {
+                        "decided_at": decline["decided_at"] if decided_at else None,
+                        "meaning": meaning if valid_example_text(meaning) else None,
+                    },
+                }
+            )
+    return published
 
 
 def read_notice_report(path: Path) -> dict[str, Any]:

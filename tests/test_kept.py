@@ -4,15 +4,20 @@ from pathlib import Path
 
 import pytest
 from support import (
+    CLAUDE,
     NOW,
     OLDER,
+    RECENT,
+    blocks,
     candidate,
+    claude,
     fake_cli,
     invoke,
     isolated_env,
     read_json,
     reports_of,
     write_json,
+    write_transcript,
 )
 
 FIRST_REPORT = "2026-11-13T170000/candidates.json"
@@ -21,6 +26,9 @@ WORD = "処理要素"
 OTHER_WORD = "仮設定群"
 USAGE = "結論を疑問文にする"
 OTHER_USAGE = "同じ理由を繰り返す"
+EARLIER_DECLINE = "2026-11-23T08:00:00+00:00"
+LATER_DECLINE = "2026-11-25T08:00:00+00:00"
+LATEST_MEANING = "処理の設定項目を指します。"
 
 
 @pytest.fixture
@@ -238,3 +246,229 @@ def test_run_publishes_an_empty_list_and_advances_state_when_all_candidates_were
     assert read_json(path)["candidates"] == []
     assert read_json(reports / "latest.json") == {"path": str(path)}
     assert read_json(reports / "state.json")["last_run"] == NOW
+
+
+def write_decline(
+    env: dict[str, str],
+    item: dict,
+    decided_at: str | None,
+    report: str = FIRST_REPORT,
+) -> None:
+    decline = reviewed(item, "keep")
+    if decided_at is not None:
+        decline = {**decline, "decided_at": decided_at}
+    write_json(reports_of(env) / report, {"candidates": [decline]})
+
+
+def write_complaint(env: dict[str, str], word: str, ts: str = RECENT) -> None:
+    write_transcript(
+        Path(env[CLAUDE]) / "project/chat.jsonl",
+        claude("assistant", blocks(f"「{WORD}」を設定します。"), ts),
+        claude("user", f"「{word}」ってなに？", ts),
+    )
+
+
+@pytest.fixture
+def flagged_word() -> dict:
+    return {**candidate(WORD), "kind": "flagged", "lane": None, "examples": []}
+
+
+def test_run_publishes_a_declined_word_after_a_newer_complaint(
+    env: dict[str, str], tmp_path: Path, flagged_word: dict
+) -> None:
+    # Arrange
+    declined = {**candidate(WORD), "meaning": "一つの設定項目を指します。"}
+    write_decline(env, declined, EARLIER_DECLINE)
+    write_complaint(env, WORD)
+    cli_env = fake_cli(tmp_path, env, json.dumps([flagged_word]))
+
+    # Act
+    result = invoke(cli_env, "run")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert read_json(Path(result.stdout.strip()))["candidates"] == [
+        {
+            **reviewed(flagged_word, None),
+            "previous_decline": {
+                "decided_at": EARLIER_DECLINE,
+                "meaning": declined["meaning"],
+            },
+        }
+    ]
+
+
+def test_run_omits_a_declined_word_when_the_complaint_is_older(
+    env: dict[str, str], tmp_path: Path, flagged_word: dict
+) -> None:
+    # Arrange
+    write_decline(env, candidate(WORD), LATER_DECLINE)
+    write_complaint(env, WORD)
+    cli_env = fake_cli(tmp_path, env, json.dumps([flagged_word]))
+
+    # Act
+    result = invoke(cli_env, "run")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert read_json(Path(result.stdout.strip()))["candidates"] == []
+
+
+def test_run_omits_a_declined_word_when_the_complaint_has_the_same_time(
+    env: dict[str, str], tmp_path: Path, flagged_word: dict
+) -> None:
+    # Arrange
+    write_decline(env, candidate(WORD), RECENT)
+    write_complaint(env, WORD)
+    cli_env = fake_cli(tmp_path, env, json.dumps([flagged_word]))
+
+    # Act
+    result = invoke(cli_env, "run")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert read_json(Path(result.stdout.strip()))["candidates"] == []
+
+
+def test_run_omits_a_declined_word_absent_from_the_newer_complaint_text(
+    env: dict[str, str], tmp_path: Path, flagged_word: dict
+) -> None:
+    # Arrange
+    write_decline(env, candidate(WORD), EARLIER_DECLINE)
+    write_complaint(env, OTHER_WORD)
+    cli_env = fake_cli(tmp_path, env, json.dumps([flagged_word]))
+
+    # Act
+    result = invoke(cli_env, "run")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    path = Path(result.stdout.strip())
+    [flag] = read_json(path.with_name("input.json"))["flags"]
+    assert OTHER_WORD in flag["text"]
+    assert WORD in flag["context"]
+    assert read_json(path)["candidates"] == []
+
+
+def test_run_omits_a_declined_word_returned_as_judged_despite_a_newer_complaint(
+    env: dict[str, str], tmp_path: Path
+) -> None:
+    # Arrange
+    item = candidate(WORD)
+    write_decline(env, item, EARLIER_DECLINE)
+    write_complaint(env, WORD)
+    cli_env = fake_cli(tmp_path, env, json.dumps([item]))
+
+    # Act
+    result = invoke(cli_env, "run")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert read_json(Path(result.stdout.strip()))["candidates"] == []
+
+
+def test_run_omits_a_word_when_the_complaint_falls_between_two_declines(
+    env: dict[str, str], tmp_path: Path, flagged_word: dict
+) -> None:
+    # Arrange
+    write_decline(env, candidate(WORD), LATER_DECLINE)
+    write_decline(env, flagged_word, EARLIER_DECLINE, SECOND_REPORT)
+    write_complaint(env, WORD)
+    cli_env = fake_cli(tmp_path, env, json.dumps([flagged_word]))
+
+    # Act
+    result = invoke(cli_env, "run")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert read_json(Path(result.stdout.strip()))["candidates"] == []
+
+
+def test_run_publishes_the_latest_decline_details_after_a_newer_complaint(
+    env: dict[str, str], tmp_path: Path, flagged_word: dict
+) -> None:
+    # Arrange
+    latest = {**flagged_word, "meaning": LATEST_MEANING}
+    write_decline(env, latest, LATER_DECLINE)
+    write_decline(env, candidate(WORD), EARLIER_DECLINE, SECOND_REPORT)
+    write_complaint(env, WORD, "2026-11-26T08:00:00Z")
+    cli_env = fake_cli(tmp_path, env, json.dumps([flagged_word]))
+
+    # Act
+    result = invoke(cli_env, "run")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert read_json(Path(result.stdout.strip()))["candidates"] == [
+        {
+            **reviewed(flagged_word, None),
+            "previous_decline": {
+                "decided_at": LATER_DECLINE,
+                "meaning": LATEST_MEANING,
+            },
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "decided_at", [None, "invalid-date"], ids=["missing", "invalid"]
+)
+def test_run_publishes_a_complaint_about_a_word_declined_without_a_valid_date(
+    env: dict[str, str], tmp_path: Path, flagged_word: dict, decided_at: str | None
+) -> None:
+    # Arrange
+    declined = candidate(WORD)
+    write_decline(env, declined, decided_at)
+    write_complaint(env, WORD)
+    cli_env = fake_cli(tmp_path, env, json.dumps([flagged_word]))
+
+    # Act
+    result = invoke(cli_env, "run")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    assert read_json(Path(result.stdout.strip()))["candidates"] == [
+        {
+            **reviewed(flagged_word, None),
+            "previous_decline": {"decided_at": None, "meaning": declined["meaning"]},
+        }
+    ]
+
+
+def test_run_omits_a_declined_usage_even_after_a_newer_complaint_names_it(
+    env: dict[str, str], tmp_path: Path
+) -> None:
+    # Arrange
+    item = usage_candidate(USAGE)
+    write_decline(env, item, EARLIER_DECLINE)
+    write_complaint(env, USAGE)
+    cli_env = fake_cli(tmp_path, env, json.dumps([item]))
+
+    # Act
+    result = invoke(cli_env, "run")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    path = Path(result.stdout.strip())
+    [flag] = read_json(path.with_name("input.json"))["flags"]
+    assert USAGE in flag["text"]
+    assert read_json(path)["candidates"] == []
+
+
+def test_run_compares_z_and_utc_offset_timestamps_as_instants(
+    env: dict[str, str], tmp_path: Path, flagged_word: dict
+) -> None:
+    # Arrange
+    write_decline(env, candidate(WORD), "2026-11-24T08:00:00+00:00")
+    write_complaint(env, WORD, RECENT)
+    cli_env = fake_cli(tmp_path, env, json.dumps([flagged_word]))
+
+    # Act
+    result = invoke(cli_env, "run")
+
+    # Assert
+    assert result.returncode == 0, result.stderr
+    path = Path(result.stdout.strip())
+    [flag] = read_json(path.with_name("input.json"))["flags"]
+    assert flag["ts"] == RECENT
+    assert read_json(path)["candidates"] == []
